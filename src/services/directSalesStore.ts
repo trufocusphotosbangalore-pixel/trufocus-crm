@@ -20,25 +20,17 @@ const DIRECT_SALES_CATALOG_KEY = 'trufocus_crm_direct_sales_catalog_v1'
 
 export const DEFAULT_DIRECT_SALES_CATALOG: DirectSalesCatalogItem[] = []
 
+let memoryDirectCatalog: DirectSalesCatalogItem[] = []
+let memoryDirectInvoices: DirectSalesInvoice[] = []
+
 // ─── Catalog Getters & Setters ────────────────────────────────────────────────
 
 export function getDirectSalesCatalog(): DirectSalesCatalogItem[] {
-  try {
-    const raw = localStorage.getItem(DIRECT_SALES_CATALOG_KEY)
-    if (raw) return JSON.parse(raw)
-  } catch (e) {
-    console.error(e)
-  }
-  return []
+  return memoryDirectCatalog
 }
 
 export function saveDirectSalesCatalog(catalog: DirectSalesCatalogItem[]): void {
-  try {
-    localStorage.setItem(DIRECT_SALES_CATALOG_KEY, JSON.stringify(catalog))
-    supabase.from('direct_sales_catalog').upsert({ id: 'main', data: catalog, updated_at: new Date().toISOString() }).then(() => {})
-  } catch (e) {
-    console.error(e)
-  }
+  memoryDirectCatalog = catalog
 }
 
 export function saveCatalogItem(item: Partial<DirectSalesCatalogItem>): DirectSalesCatalogItem {
@@ -145,25 +137,12 @@ export function toggleCatalogItemStatus(id: string, isActive: boolean): boolean 
 // ─── Invoice Getters & Setters ────────────────────────────────────────────────
 
 export function getDirectSalesInvoices(): DirectSalesInvoice[] {
-  let list: DirectSalesInvoice[] = []
-  try {
-    const raw = localStorage.getItem(DIRECT_SALES_INVOICES_KEY)
-    if (raw) list = JSON.parse(raw)
-  } catch (e) {
-    console.error(e)
-  }
-
-  return list.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+  return [...memoryDirectInvoices].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
 }
 
 export function saveDirectSalesInvoices(invoices: DirectSalesInvoice[]): void {
-  try {
-    localStorage.setItem(DIRECT_SALES_INVOICES_KEY, JSON.stringify(invoices))
-    supabase.from('direct_sales_invoices').upsert({ id: 'main', data: invoices, updated_at: new Date().toISOString() }).then(() => {})
-    broadcastPaymentSync()
-  } catch (e) {
-    console.error(e)
-  }
+  memoryDirectInvoices = invoices
+  broadcastPaymentSync()
 }
 
 // ─── POS Invoice Creation ─────────────────────────────────────────────────────

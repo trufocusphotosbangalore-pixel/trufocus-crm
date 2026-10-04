@@ -64,23 +64,11 @@ const ASSIGNMENTS_STORAGE_KEY = 'trufocus_crm_team_assignments_v1'
 let memoryAssignments: AssignmentRecord[] = []
 
 function loadAssignmentsFromLocalStorage(): AssignmentRecord[] {
-  if (typeof window === 'undefined') return []
-  try {
-    const raw = localStorage.getItem(ASSIGNMENTS_STORAGE_KEY)
-    if (raw) return JSON.parse(raw)
-  } catch (e) {
-    console.error('Error loading local team assignments:', e)
-  }
-  return []
+  return [...memoryAssignments]
 }
 
 function saveAssignmentsToLocalStorage(records: AssignmentRecord[]): void {
-  if (typeof window === 'undefined') return
-  try {
-    localStorage.setItem(ASSIGNMENTS_STORAGE_KEY, JSON.stringify(records))
-  } catch (e) {
-    console.error('Error saving local team assignments:', e)
-  }
+  memoryAssignments = [...records]
 }
 
 function broadcastAssignmentsUpdatedEvent(): void {

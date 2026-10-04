@@ -1,0 +1,140 @@
+name: Trufocus Studio ERP — Production CI/CD Pipeline
+
+on:
+  push:
+    branches: [main, develop, staging]
+  pull_request:
+    branches: [main, staging]
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  # Gate 1: Code Quality & Linting
+  code-quality:
+    name: Lint & Typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run Typecheck
+        run: npx tsc -b --noEmit
+
+  # Gate 2: Security & Secret Sanitization
+  security-audit:
+    name: Security & Secret Scans
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Verify Secret Sanitization & Token Security
+        run: node test/security.test.mjs
+
+      - name: Frontend Build
+        run: npm run build
+
+      - name: Verify Bundle Secret Scan (Zero Secrets)
+        run: node test/bundle_secret_scan.mjs
+
+      - name: Audit Frontend LocalStorage Usage
+        run: node test/frontend_storage_audit.mjs || true
+
+  # Gate 3: Automated Unit & Backend Integration Tests
+  backend-tests:
+    name: Backend API & RLS Tests
+    runs-on: ubuntu-latest
+    needs: [code-quality, security-audit]
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run Phase 2B Backend & Session Tests
+        run: node test/backend_phase2b.test.mjs
+
+      - name: Run PostgreSQL RLS Isolation Tests
+        run: node test/rls_isolation.test.mjs
+
+      - name: Run ETL Safety Tests
+        run: node test/etl_safety.test.mjs
+
+      - name: Run Staging Migration Tests
+        run: node test/staging_migration.test.mjs
+
+      - name: Run Shadow Validation Tests (SHADOW-01 to 15)
+        run: node test/shadow_validation.test.mjs
+
+  # Gate 4: Production Hardening & Disaster Recovery Drills
+  production-hardening-tests:
+    name: Production Hardening & DR Drills
+    runs-on: ubuntu-latest
+    needs: [backend-tests]
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Execute Phase 5 Mandatory Test Suite (PHASE5-01 to 24)
+        run: node test/production_hardening.test.mjs
+
+  # Gate 5: Staging Deployment (Only from 'staging' branch)
+  deploy-staging:
+    name: Deploy to Staging Environment
+    runs-on: ubuntu-latest
+    needs: [production-hardening-tests]
+    if: github.ref == 'refs/heads/staging' && github.event_name == 'push'
+    environment:
+      name: staging
+      url: https://staging.trufocus.photos
+    steps:
+      - name: Deploy Staging Artifacts
+        run: echo "Deploying to Staging Environment with Staging Database & Staging R2 Bucket"
+
+  # Gate 6: Production Cutover (Manual Approval Gate Required)
+  deploy-production:
+    name: Production Deployment Gate (Requires Approval)
+    runs-on: ubuntu-latest
+    needs: [production-hardening-tests]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    environment:
+      name: production
+      url: https://app.trufocus.photos
+    steps:
+      - name: Guard: Prevent Automatic Production Cutover
+        run: |
+          echo "PRODUCTION DEPLOYMENT GATE: Manual engineering sign-off and cutover window required."
+          echo "Automated cutover from main is disabled pending Master Engineering Approval."

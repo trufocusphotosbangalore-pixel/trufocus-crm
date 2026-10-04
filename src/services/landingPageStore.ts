@@ -1,6 +1,6 @@
 import type { LandingPageSettings, PublicEnquiryFormPayload } from '@/types/landingPage'
 import type { Enquiry } from '@/types/enquiries'
-import { fetchEnquiriesLocal } from './supabase/enquiries'
+import { fetchEnquiriesLocal, saveLocalEnquiries } from './supabase/enquiries'
 import { broadcastPaymentSync } from '@/hooks/useRealtimeSync'
 
 const LANDING_SETTINGS_KEY = 'trufocus_crm_landing_settings_v1'
@@ -49,22 +49,14 @@ export const DEFAULT_LANDING_SETTINGS: LandingPageSettings = {
   updated_at: new Date().toISOString(),
 }
 
+let memoryLandingSettings: LandingPageSettings = { ...DEFAULT_LANDING_SETTINGS }
+
 export function getLandingPageSettings(): LandingPageSettings {
-  try {
-    const raw = localStorage.getItem(LANDING_SETTINGS_KEY)
-    if (raw) return { ...DEFAULT_LANDING_SETTINGS, ...JSON.parse(raw) }
-  } catch (e) {
-    console.error('Error reading landing page settings', e)
-  }
-  return DEFAULT_LANDING_SETTINGS
+  return { ...memoryLandingSettings }
 }
 
 export function saveLandingPageSettings(settings: LandingPageSettings): void {
-  try {
-    localStorage.setItem(LANDING_SETTINGS_KEY, JSON.stringify(settings))
-  } catch (e) {
-    console.error('Error saving landing page settings', e)
-  }
+  memoryLandingSettings = { ...settings }
 }
 
 export interface SubmitResult {
@@ -134,7 +126,7 @@ export function submitPublicEnquiry(payload: PublicEnquiryFormPayload): SubmitRe
     }
 
     const updatedList = [newEnquiry, ...existing]
-    localStorage.setItem('trufocus_crm_enquiries_v1', JSON.stringify(updatedList))
+    saveLocalEnquiries(updatedList)
 
     // 3. Broadcast Real-Time Cross-Tab & Cross-Device Sync
     broadcastPaymentSync({

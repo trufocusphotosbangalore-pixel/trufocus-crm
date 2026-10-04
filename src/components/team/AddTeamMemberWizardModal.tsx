@@ -216,7 +216,7 @@ export function AddTeamMemberWizardModal({
           job_roles: Array.from(selectedWorkRoleIds),
           account_status: status === 'active' ? 'active' : 'inactive',
           login_enabled: hasLogin,
-          password_hash: hasLogin ? (password || 'Password@123') : '',
+          password_hash: hasLogin ? (password || '') : '',
           tenant_id: 'studio_main',
           system_role:
             wsRole === 'owner' || wsRole === 'administrator'
@@ -229,7 +229,7 @@ export function AddTeamMemberWizardModal({
         'Administrator',
         {
           loginRequired: hasLogin,
-          authPassword: hasLogin ? (password || 'Password@123') : undefined,
+          authPassword: hasLogin ? (password || undefined) : undefined,
         }
       )
 

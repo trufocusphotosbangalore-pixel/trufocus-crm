@@ -38,16 +38,10 @@ export function getQRCodeUrl(url: string): string {
 
 // ─── Storage Operations ───────────────────────────────────────────────────────
 
-export function loadAllPortals(): CustomerPortalData[] {
-  let list: CustomerPortalData[] = []
-  try {
-    const raw = localStorage.getItem(PORTAL_STORAGE_KEY) || localStorage.getItem(ALT_PORTAL_STORAGE_KEY)
-    if (raw) list = JSON.parse(raw)
-  } catch (e) {
-    console.error('Error loading customer portals', e)
-  }
+let memoryPortals: CustomerPortalData[] = []
 
-  if (!Array.isArray(list)) list = []
+export function loadAllPortals(): CustomerPortalData[] {
+  let list = [...memoryPortals]
 
   // Exclude only explicitly soft-deleted work orders if present locally
   try {
@@ -70,8 +64,7 @@ export function loadAllPortals(): CustomerPortalData[] {
 
 export function saveAllPortals(portals: CustomerPortalData[]): void {
   try {
-    localStorage.setItem(PORTAL_STORAGE_KEY, JSON.stringify(portals))
-    localStorage.setItem(ALT_PORTAL_STORAGE_KEY, JSON.stringify(portals))
+    memoryPortals = [...portals]
     pushEntityToCloud('customer_portals', 'main', portals)
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('trufocus_portal_updated'))
@@ -273,13 +266,10 @@ export function updatePortalModuleSettings(portalIdOrWorkOrder: string, settings
 
 // ─── Moodboard Items Storage ──────────────────────────────────────────────────
 
+let memoryMoodboard: Record<string, PortalMoodboardItem[]> = {}
+
 export function getMoodboardItems(portalId: string): PortalMoodboardItem[] {
-  try {
-    const raw = localStorage.getItem(`${MOODBOARD_STORAGE_KEY}_${portalId}`)
-    if (raw) return JSON.parse(raw)
-  } catch (e) {
-    console.error('Error loading moodboard items', e)
-  }
+  if (memoryMoodboard[portalId]) return [...memoryMoodboard[portalId]]
   return [
     {
       id: 'mb-1',
@@ -306,11 +296,6 @@ export function addMoodboardItem(item: Omit<PortalMoodboardItem, 'id' | 'created
     id: 'mb-' + Date.now(),
     created_at: new Date().toISOString(),
   }
-  const updated = [newItem, ...existing]
-  try {
-    localStorage.setItem(`${MOODBOARD_STORAGE_KEY}_${item.portal_id}`, JSON.stringify(updated))
-  } catch (e) {
-    console.error('Error saving moodboard item', e)
-  }
+  memoryMoodboard[item.portal_id] = [newItem, ...existing]
   return newItem
 }

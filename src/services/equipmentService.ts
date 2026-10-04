@@ -226,33 +226,16 @@ export const DEFAULT_EQUIPMENT_ITEMS: EquipmentItem[] = [
   },
 ]
 
+let memoryEquipment: EquipmentItem[] = [...DEFAULT_EQUIPMENT_ITEMS]
+
 export function loadAllEquipmentItems(): EquipmentItem[] {
-  if (typeof window === 'undefined') return DEFAULT_EQUIPMENT_ITEMS
-  try {
-    const raw = localStorage.getItem(EQUIPMENT_STORAGE_KEY)
-    if (raw) {
-      const parsed = JSON.parse(raw)
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed
-      }
-    }
-  } catch (e) {
-    console.error('Error loading equipment:', e)
-  }
-  // Initialize with defaults if empty
-  try {
-    localStorage.setItem(EQUIPMENT_STORAGE_KEY, JSON.stringify(DEFAULT_EQUIPMENT_ITEMS))
-  } catch (e) {}
-  return DEFAULT_EQUIPMENT_ITEMS
+  return [...memoryEquipment]
 }
 
 export function saveAllEquipmentItems(items: EquipmentItem[]): void {
-  if (typeof window === 'undefined') return
-  try {
-    localStorage.setItem(EQUIPMENT_STORAGE_KEY, JSON.stringify(items))
+  memoryEquipment = [...items]
+  if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('trufocus_equipment_updated', { detail: items }))
-  } catch (e) {
-    console.error('Error saving equipment:', e)
   }
 }
 
@@ -490,7 +473,8 @@ export function getAssignedEquipmentForEmployee(
   })
 }
 
-/** Report equipment damage from crew portal */
+let memoryDamageReports: EquipmentDamageReport[] = []
+
 export function reportEquipmentDamage(
   report: Omit<EquipmentDamageReport, 'id' | 'reported_at' | 'status'>
 ): EquipmentDamageReport {
@@ -501,32 +485,20 @@ export function reportEquipmentDamage(
     status: 'Pending Review',
   }
 
-  let reports: EquipmentDamageReport[] = []
-  try {
-    const raw = localStorage.getItem(DAMAGE_REPORTS_KEY)
-    if (raw) reports = JSON.parse(raw)
-  } catch (e) {}
-
-  reports.unshift(newReport)
-  localStorage.setItem(DAMAGE_REPORTS_KEY, JSON.stringify(reports))
+  memoryDamageReports = [newReport, ...memoryDamageReports]
 
   // Update item condition if high or critical
   if (report.severity === 'High' || report.severity === 'Critical') {
     updateEquipmentStatus(report.equipment_id, 'In Maintenance', 'Needs Service')
   }
 
-  window.dispatchEvent(new CustomEvent('trufocus_equipment_updated'))
-  if (isCloudConfigured()) {
-    pushEntityToCloud('equipment_reports', newReport.id, newReport).catch((e) => console.warn(e))
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('trufocus_equipment_updated'))
   }
 
   return newReport
 }
 
 export function loadAllDamageReports(): EquipmentDamageReport[] {
-  try {
-    const raw = localStorage.getItem(DAMAGE_REPORTS_KEY)
-    if (raw) return JSON.parse(raw)
-  } catch (e) {}
-  return []
+  return [...memoryDamageReports]
 }

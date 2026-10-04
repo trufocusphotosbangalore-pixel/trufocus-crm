@@ -57,32 +57,14 @@ const DEFAULT_SEED_DOCUMENTS: CrmDocumentRecord[] = [
 
 // ─── Storage Handlers ────────────────────────────────────────────────────────
 
-export function loadAllDocuments(): CrmDocumentRecord[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_DOCUMENTS_KEY)
-    if (raw) {
-      const parsed: CrmDocumentRecord[] = JSON.parse(raw)
-      if (parsed.length > 0) return parsed
-    }
-  } catch (e) {
-    console.error('Error loading stored documents:', e)
-  }
+let memoryDocuments: CrmDocumentRecord[] = [...DEFAULT_SEED_DOCUMENTS]
 
-  // Seed defaults if empty
-  try {
-    localStorage.setItem(STORAGE_DOCUMENTS_KEY, JSON.stringify(DEFAULT_SEED_DOCUMENTS))
-  } catch (e) {
-    // ignore
-  }
-  return DEFAULT_SEED_DOCUMENTS
+export function loadAllDocuments(): CrmDocumentRecord[] {
+  return [...memoryDocuments]
 }
 
 export function saveAllDocuments(docs: CrmDocumentRecord[]): void {
-  try {
-    localStorage.setItem(STORAGE_DOCUMENTS_KEY, JSON.stringify(docs))
-  } catch (e) {
-    console.error('Error saving documents:', e)
-  }
+  memoryDocuments = [...docs]
 }
 
 // ─── Filter & Retrieval ─────────────────────────────────────────────────────

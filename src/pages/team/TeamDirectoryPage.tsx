@@ -124,7 +124,7 @@ export default function TeamDirectoryPage() {
   }
 
   const handleShareLoginDetails = (emp: UserAccount) => {
-    const text = `🔑 Trufocus CRM Credentials:\nEmail: ${emp.email}\nTemp Password: ${emp.plain_temp_password || 'Password@123'}\nLogin URL: ${window.location.origin}/login`
+    const text = `🔑 Trufocus CRM Credentials:\nEmail: ${emp.email}\nTemp Password: ${emp.plain_temp_password || '[Contact Administrator for Temporary Password]'}\nLogin URL: ${window.location.origin}/login`
     navigator.clipboard.writeText(text)
     setCopiedId(emp.id)
     setTimeout(() => setCopiedId(null), 2000)

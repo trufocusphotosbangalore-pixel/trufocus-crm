@@ -12,18 +12,10 @@ import { getTeamMembers } from '@/services/teamStore'
 
 const STORAGE_KEY = 'trufocus_crm_client_requests_v1'
 
-const DEFAULT_CLIENT_REQUESTS: ClientRequest[] = []
+let memoryClientRequests: ClientRequest[] = []
 
 export function getClientRequests(): ClientRequest[] {
-  let list: ClientRequest[] = []
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (raw) list = JSON.parse(raw)
-    else list = DEFAULT_CLIENT_REQUESTS
-  } catch (e) {
-    console.error(e)
-    list = DEFAULT_CLIENT_REQUESTS
-  }
+  const list = [...memoryClientRequests]
 
   const activeWOs = getLocalWorkOrders().filter((w) => !w.deleted_at && w.status !== 'deleted')
   const activeIds = new Set(activeWOs.map((w) => w.id))
@@ -36,7 +28,7 @@ export function getClientRequests(): ClientRequest[] {
 
 export function saveClientRequests(requests: ClientRequest[]): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(requests))
+    memoryClientRequests = [...requests]
     broadcastPaymentSync()
   } catch (e) {
     console.error(e)

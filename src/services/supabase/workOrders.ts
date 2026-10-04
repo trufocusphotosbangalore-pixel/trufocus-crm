@@ -5,7 +5,7 @@ import { canUserPerformDelete } from '@/services/permissionService'
 import { logAIPermissionAudit } from '@/services/aiPermissionService'
 import { filterWorkOrdersList } from '@/utils/workOrderStatusEngine'
 import { getOrCreatePortalForWorkOrder } from '@/services/customerPortalStore'
-import { recordCustomerPayment } from '@/services/financeStore'
+import { recordCustomerPayment, getPayments } from '@/services/financeStore'
 import type {
   WorkOrder, WorkOrderFilters, WorkOrderWizardData,
   PaymentStatus, ContractStatus, WorkOrderPaymentLedger,
@@ -18,45 +18,20 @@ const LOCAL_STORAGE_WO_KEY = 'trufocus_crm_work_orders_v1'
 export { LEGACY_DEMO_WO_NUMBERS, LEGACY_DEMO_WO_IDS, isLegacyDemoWorkOrder, filterOutLegacyDemoItems } from '@/utils/legacyDemoPurge'
 import { isLegacyDemoWorkOrder, filterOutLegacyDemoItems } from '@/utils/legacyDemoPurge'
 
-const INITIAL_FALLBACK_WORK_ORDERS: any[] = []
+let memoryWorkOrders: WorkOrder[] = []
 
 export function getLocalWorkOrders(): WorkOrder[] {
-  try {
-    const raw = localStorage.getItem(LOCAL_STORAGE_WO_KEY)
-    if (raw !== null) {
-      const items: WorkOrder[] = JSON.parse(raw)
-      if (Array.isArray(items)) {
-        const cleaned = items.filter((w) => !isLegacyDemoWorkOrder(w))
-        if (cleaned.length !== items.length) {
-          localStorage.setItem(LOCAL_STORAGE_WO_KEY, JSON.stringify(cleaned))
-        }
-        return cleaned.map((wo) => recalculateWorkOrderFinancials(wo))
-      }
-    }
-  } catch (e) {
-    console.error('Failed reading local work orders', e)
-  }
-  try {
-    localStorage.setItem(LOCAL_STORAGE_WO_KEY, JSON.stringify([]))
-  } catch {}
-  return []
+  const cleaned = memoryWorkOrders.filter((w) => !isLegacyDemoWorkOrder(w))
+  return cleaned.map((wo) => recalculateWorkOrderFinancials(wo))
 }
 
 export function saveLocalWorkOrdersOnly(items: WorkOrder[]): void {
-  try {
-    localStorage.setItem(LOCAL_STORAGE_WO_KEY, JSON.stringify(items))
-  } catch (e) {
-    console.error('Failed saving local work orders to storage', e)
-  }
+  memoryWorkOrders = [...items]
 }
 
 export function saveLocalWorkOrders(items: WorkOrder[]): void {
-  try {
-    localStorage.setItem(LOCAL_STORAGE_WO_KEY, JSON.stringify(items))
-    pushEntityToCloud('work_orders', 'main', items)
-  } catch (e) {
-    console.error('Failed saving local work orders', e)
-  }
+  memoryWorkOrders = [...items]
+  pushEntityToCloud('work_orders', 'main', items)
 }
 
 export function isWorkOrderContractSigned(wo: WorkOrder | null | undefined): boolean {
@@ -494,8 +469,7 @@ export function recalculateWorkOrderFinancials(wo: WorkOrder): WorkOrder {
   // Read payments from finances store
   let storePayments: any[] = []
   try {
-    const raw = localStorage.getItem('trufocus_crm_payments_v1')
-    if (raw) storePayments = JSON.parse(raw)
+    storePayments = getPayments()
   } catch {}
 
   const matchingStorePayments = storePayments.filter(
@@ -760,7 +734,7 @@ export function updateEventGoogleMapsLink(
   existingList[woIndex] = wo
 
   try {
-    localStorage.setItem(LOCAL_STORAGE_WO_KEY, JSON.stringify(existingList))
+    saveLocalWorkOrdersOnly(existingList)
     broadcastPaymentSync({ workOrderId: wo.id, eventId, updatedBy })
   } catch (e) {
     console.error('Error saving updated Google Maps link:', e)
@@ -830,7 +804,7 @@ export function updateProjectGallery(
   existingList[woIndex] = wo
 
   try {
-    localStorage.setItem(LOCAL_STORAGE_WO_KEY, JSON.stringify(existingList))
+    saveLocalWorkOrdersOnly(existingList)
     broadcastPaymentSync({ workOrderId: wo.id, galleryAction: action, updatedBy })
   } catch (e) {
     console.error('Error saving project gallery:', e)
@@ -979,33 +953,6 @@ export function purgeWorkOrderDataFromEverywhere(id: string, workOrderNumber: st
     if (itemWoNum && itemWoNum.toLowerCase() === targetWoNum) return true
     return false
   }
-
-  const storageKeys = [
-    'trufocus_crm_post_production_v1',
-    'trufocus_crm_payments_v1',
-    'trufocus_crm_team_payouts_v1',
-    'trufocus_crm_project_expenses_v1',
-    'trufocus_crm_invoices_v1',
-    'trufocus_crm_customer_portals_v1',
-    'trufocus_crm_client_requests_v1',
-    'trufocus_crm_pdf_documents_v1',
-    'trufocus_crm_data_storage_v1',
-  ]
-
-  storageKeys.forEach((key) => {
-    try {
-      const raw = localStorage.getItem(key)
-      if (raw) {
-        const arr: any[] = JSON.parse(raw)
-        const filtered = arr.filter(
-          (item) => !isMatch(item.work_order_id || item.workOrderId, item.work_order_number || item.workOrderNumber)
-        )
-        localStorage.setItem(key, JSON.stringify(filtered))
-      }
-    } catch (e) {
-      console.warn(`Error purging key ${key}:`, e)
-    }
-  })
 }
 
 export function archiveWorkOrder(
@@ -1315,29 +1262,7 @@ export function fetchDeletedWorkOrders(): WorkOrder[] {
 }
 
 export function wipeAllCRMDataToClean(): void {
-  const storageKeys = [
-    'trufocus_crm_work_orders_v1',
-    'trufocus_crm_work_orders_v2',
-    'trufocus_crm_enquiries_v1',
-    'trufocus_crm_post_production_v1',
-    'trufocus_crm_payments_v1',
-    'trufocus_crm_team_payouts_v1',
-    'trufocus_crm_project_expenses_v1',
-    'trufocus_crm_company_expenses_v1',
-    'trufocus_crm_invoices_v1',
-    'trufocus_crm_customer_portals_v1',
-    'trufocus_crm_client_requests_v1',
-    'trufocus_crm_data_storage_v1',
-    'trufocus_crm_pdf_documents_v1',
-  ]
-
-  storageKeys.forEach((key) => {
-    try {
-      localStorage.setItem(key, JSON.stringify([]))
-    } catch (e) {
-      console.warn(`Error wiping key ${key}:`, e)
-    }
-  })
+  memoryWorkOrders = []
 
   try {
     broadcastPaymentSync({ action: 'SYSTEM_WIPED_CLEAN' })
@@ -1349,21 +1274,5 @@ export function wipeAllCRMDataToClean(): void {
   } catch (e) {
     console.error(e)
   }
-
-  // Push empty array to cloud Firestore collections so all connected devices remain clean
-  const cloudTables = [
-    'work_orders',
-    'post_production',
-    'finance_payments',
-    'invoices',
-    'project_expenses',
-    'team_payouts',
-    'data_storage',
-    'customer_portals',
-    'client_requests',
-  ]
-  cloudTables.forEach((tbl) => {
-    pushEntityToCloud(tbl, 'main', [])
-  })
 }
 

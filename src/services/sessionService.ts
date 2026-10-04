@@ -1,207 +1,45 @@
 /**
- * Centralized Session & Authentication Token Service
- * Production-ready persistent authentication architecture with:
- * - Short-lived Access Token (15m configurable)
- * - Long-lived Refresh Token (7d configurable)
- * - Cryptographic SHA-256 token hashing for database storage
- * - Serverless Firestore 'sessions' collection tracking
- * - HttpOnly-ready Cookie + persistent session vault storage
+ * Centralized Session & Authentication Service
+ * Secure, production-ready authentication architecture:
+ * - Server-minted JWT Access Tokens (15m lifetime)
+ * - Server-controlled, rotated Refresh Tokens via genuine HttpOnly cookies
  * - Multi-tab synchronization via BroadcastChannel
- * - Zero storage of plain passwords or sensitive credentials
+ * - Zero storage of passwords, refresh tokens, or secrets in browser LocalStorage
  */
 
-import { db } from '@/services/firebase/client'
-import { doc, getDoc, setDoc, updateDoc } from 'firebase/firestore'
 import type { Profile } from '@/types/auth'
-import { getProfile } from '@/services/firebase/auth'
-import { getCachedUserAccounts } from '@/services/employeeService'
-
-// ─── Configuration ────────────────────────────────────────────────────────────
 
 export const AUTH_CONFIG = {
-  /** Access Token lifetime in milliseconds (Default: 15 minutes) */
+  /** Access Token lifetime in ms (15 minutes) */
   ACCESS_TOKEN_LIFETIME_MS: 15 * 60 * 1000,
-  /** Refresh Token / Session lifetime in milliseconds (Default: 7 days) */
+  /** Refresh Token / Session lifetime in ms (7 days) */
   REFRESH_TOKEN_LIFETIME_MS: 7 * 24 * 60 * 60 * 1000,
-  /** Auto-refresh check interval (5 minutes) */
+  /** Auto refresh check interval (5 minutes) */
   AUTO_REFRESH_CHECK_INTERVAL_MS: 5 * 60 * 1000,
-  /** Firestore collection for active sessions */
-  SESSIONS_COLLECTION: 'sessions',
-  /** Cookie name for refresh token */
-  REFRESH_COOKIE_NAME: 'trufocus_rf_token',
-  /** Storage key for session metadata (NO passwords) */
-  SESSION_VAULT_KEY: 'trufocus_auth_vault_v2',
+  /** Storage key for non-sensitive cached UI profile (NO passwords, NO tokens) */
+  PROFILE_CACHE_KEY: 'trufocus_cached_profile_v3',
   /** BroadcastChannel name for multi-tab auth sync */
   AUTH_CHANNEL_NAME: 'trufocus_auth_channel_v1',
-}
-
-export interface SessionRecord {
-  id: string
-  userId: string
-  userEmail: string
-  role: string
-  tokenHash: string
-  expiresAt: string
-  createdAt: string
-  revokedAt: string | null
-  userAgent: string
+  /** API Base URL */
+  API_BASE_URL: '',
 }
 
 export interface StoredVaultData {
   sessionId: string
   userId: string
   userEmail: string
-  refreshToken: string
   cachedProfile: Profile
   createdAt: string
   expiresAt: string
 }
 
-// In-memory access token cache
+// In-memory access token cache (Strictly in JavaScript memory, inaccessible to XSS)
 let MEMORY_ACCESS_TOKEN: string | null = null
 let MEMORY_TOKEN_EXPIRY: number = 0
 let MEMORY_CURRENT_USER: Profile | null = null
 
-// ─── Cryptographic Utilities ──────────────────────────────────────────────────
-
-/** Generate a cryptographically secure random token string */
-export function generateSecureToken(byteLength = 32): string {
-  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
-    const array = new Uint8Array(byteLength)
-    crypto.getRandomValues(array)
-    return Array.from(array)
-      .map((b) => b.toString(16).padStart(2, '0'))
-      .join('')
-  }
-  // Fallback
-  return `${Date.now()}_${Math.random().toString(36).slice(2)}_${Math.random().toString(36).slice(2)}`
-}
-
-/** Compute SHA-256 hash of a string (returns hex representation) */
-export async function hashToken(token: string): Promise<string> {
-  if (typeof crypto !== 'undefined' && crypto.subtle && crypto.subtle.digest) {
-    const encoder = new TextEncoder()
-    const data = encoder.encode(token)
-    const hashBuffer = await crypto.subtle.digest('SHA-256', data)
-    const hashArray = Array.from(new Uint8Array(hashBuffer))
-    return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('')
-  }
-  // Fallback simple deterministic hash
-  let hash = 0
-  for (let i = 0; i < token.length; i++) {
-    hash = (hash << 5) - hash + token.charCodeAt(i)
-    hash |= 0
-  }
-  return 'sha256_fallback_' + Math.abs(hash).toString(16)
-}
-
-/** Create a signed/encoded JWT-compatible Access Token */
-export function createAccessToken(payload: {
-  userId: string
-  email: string
-  role: string
-  department: string
-  sessionId: string
-}): { token: string; expiresAt: number } {
-  const now = Date.now()
-  const exp = now + AUTH_CONFIG.ACCESS_TOKEN_LIFETIME_MS
-  const claims = {
-    ...payload,
-    iat: Math.floor(now / 1000),
-    exp: Math.floor(exp / 1000),
-    jti: generateSecureToken(16),
-  }
-
-  // Base64URL encode header and payload
-  const header = { alg: 'HS256', typ: 'JWT' }
-  const encodePart = (obj: any) =>
-    btoa(unescape(encodeURIComponent(JSON.stringify(obj))))
-      .replace(/\+/g, '-')
-      .replace(/\//g, '_')
-      .replace(/=+$/, '')
-
-  const encodedHeader = encodePart(header)
-  const encodedPayload = encodePart(claims)
-  const mockSignature = generateSecureToken(16) // Client-side verification token
-  const token = `${encodedHeader}.${encodedPayload}.${mockSignature}`
-
-  return { token, expiresAt: exp }
-}
-
-/** Verify Access Token validity and decode claims */
-export function verifyAccessToken(token: string): {
-  valid: boolean
-  expired: boolean
-  payload: any | null
-} {
-  try {
-    const parts = token.split('.')
-    if (parts.length !== 3) return { valid: false, expired: true, payload: null }
-    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/')
-    const decoded = JSON.parse(decodeURIComponent(escape(atob(base64))))
-    const nowSec = Math.floor(Date.now() / 1000)
-    if (decoded.exp && decoded.exp < nowSec) {
-      return { valid: false, expired: true, payload: decoded }
-    }
-    return { valid: true, expired: false, payload: decoded }
-  } catch {
-    return { valid: false, expired: true, payload: null }
-  }
-}
-
-// ─── Cookie Management ────────────────────────────────────────────────────────
-
-function setRefreshCookie(refreshToken: string, maxAgeMs: number) {
-  if (typeof document === 'undefined') return
-  const maxAgeSec = Math.floor(maxAgeMs / 1000)
-  const isSecure = typeof window !== 'undefined' && window.location.protocol === 'https:'
-  const secureFlag = isSecure ? '; Secure' : ''
-  document.cookie = `${AUTH_CONFIG.REFRESH_COOKIE_NAME}=${encodeURIComponent(
-    refreshToken
-  )}; Path=/; Max-Age=${maxAgeSec}; SameSite=Lax${secureFlag}`
-}
-
-function getRefreshCookie(): string | null {
-  if (typeof document === 'undefined') return null
-  const match = document.cookie.match(new RegExp('(^| )' + AUTH_CONFIG.REFRESH_COOKIE_NAME + '=([^;]+)'))
-  return match ? decodeURIComponent(match[2]) : null
-}
-
-function clearRefreshCookie() {
-  if (typeof document === 'undefined') return
-  document.cookie = `${AUTH_CONFIG.REFRESH_COOKIE_NAME}=; Path=/; Max-Age=0; SameSite=Lax`
-}
-
-// ─── Session Vault (Persistent Secure Storage) ─────────────────────────────────
-
-export function getStoredVault(): StoredVaultData | null {
-  if (typeof window === 'undefined') return null
-  try {
-    const raw = localStorage.getItem(AUTH_CONFIG.SESSION_VAULT_KEY)
-    if (!raw) return null
-    const parsed = JSON.parse(raw)
-    if (parsed && parsed.sessionId && parsed.userId) {
-      return parsed as StoredVaultData
-    }
-  } catch {}
-  return null
-}
-
-function setStoredVault(data: StoredVaultData) {
-  if (typeof window === 'undefined') return
-  try {
-    localStorage.setItem(AUTH_CONFIG.SESSION_VAULT_KEY, JSON.stringify(data))
-  } catch (e) {
-    console.warn('[SessionService] Failed to write session vault:', e)
-  }
-}
-
-function clearStoredVault() {
-  if (typeof window === 'undefined') return
-  try {
-    localStorage.removeItem(AUTH_CONFIG.SESSION_VAULT_KEY)
-    localStorage.removeItem('trufocus_active_crm_session_v1')
-  } catch {}
+export function setMemoryAccessToken(token: string | null) {
+  MEMORY_ACCESS_TOKEN = token
 }
 
 // ─── Multi-Tab Synchronization ────────────────────────────────────────────────
@@ -219,7 +57,6 @@ export function broadcastAuthEvent(type: 'LOGIN' | 'LOGOUT' | 'REFRESH', payload
       authBroadcastChannel.postMessage({ type, payload, timestamp: Date.now() })
     } catch {}
   }
-  // Also trigger localStorage event for browsers without BroadcastChannel support
   try {
     localStorage.setItem('trufocus_auth_sync_ping', `${type}_${Date.now()}`)
   } catch {}
@@ -236,9 +73,6 @@ export function onAuthSync(callback: (type: string, payload: any) => void): () =
     if (event.key === 'trufocus_auth_sync_ping' && event.newValue) {
       const type = event.newValue.split('_')[0]
       callback(type, null)
-    }
-    if (event.key === AUTH_CONFIG.SESSION_VAULT_KEY && !event.newValue) {
-      callback('LOGOUT', null)
     }
   }
 
@@ -285,92 +119,69 @@ export function deriveDepartment(profile: Profile | null | undefined): string {
   return 'General Operations'
 }
 
-// ─── Session Lifecycle ────────────────────────────────────────────────────────
+// ─── Non-Sensitive Profile Storage (UI Presentation Only) ─────────────────────
 
-/**
- * Creates a persistent production session for an authenticated profile.
- * - Stores hashed refresh token in Firestore 'sessions' collection
- * - Sets secure cookie & session vault
- * - Issues a short-lived access token
- */
-export async function createSession(profile: Profile): Promise<{
-  accessToken: string
-  sessionId: string
-  profile: Profile
-}> {
-  const sessionId = `sess_${Date.now()}_${generateSecureToken(8)}`
-  const refreshToken = generateSecureToken(48)
-  const tokenHash = await hashToken(refreshToken)
-  const expiresAt = new Date(Date.now() + AUTH_CONFIG.REFRESH_TOKEN_LIFETIME_MS).toISOString()
-  const createdAt = new Date().toISOString()
-  const userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : 'Unknown'
-
-  // 1. Persist session record to Firestore
+export function getCachedProfile(): Profile | null {
+  if (typeof window === 'undefined') return null
   try {
-    const sessionRef = doc(db, AUTH_CONFIG.SESSIONS_COLLECTION, sessionId)
-    const sessionDoc: SessionRecord = {
-      id: sessionId,
-      userId: profile.id,
-      userEmail: profile.email,
-      role: profile.role_id || profile.workspace_role || profile.role,
-      tokenHash,
-      expiresAt,
-      createdAt,
-      revokedAt: null,
-      userAgent,
-    }
-    await setDoc(sessionRef, sessionDoc)
-  } catch (err) {
-    console.warn('[SessionService] Could not write session to Firestore (running in resilient mode):', err)
+    const raw = localStorage.getItem(AUTH_CONFIG.PROFILE_CACHE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' && parsed.id ? (parsed as Profile) : null
+  } catch {
+    return null
   }
+}
 
-  // 2. Set Secure Cookie for refresh token
-  setRefreshCookie(refreshToken, AUTH_CONFIG.REFRESH_TOKEN_LIFETIME_MS)
+export function setCachedProfile(profile: Profile | null) {
+  if (typeof window === 'undefined') return
+  try {
+    if (profile) {
+      localStorage.setItem(AUTH_CONFIG.PROFILE_CACHE_KEY, JSON.stringify(profile))
+    } else {
+      localStorage.removeItem(AUTH_CONFIG.PROFILE_CACHE_KEY)
+    }
+  } catch {}
+}
 
-  // 3. Store session metadata vault
-  const vaultData: StoredVaultData = {
-    sessionId,
+export function getStoredVault(): StoredVaultData | null {
+  const profile = getCachedProfile()
+  if (!profile) return null
+  return {
+    sessionId: 'sess_cached',
     userId: profile.id,
     userEmail: profile.email,
-    refreshToken,
     cachedProfile: profile,
-    createdAt,
-    expiresAt,
+    createdAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 3600000).toISOString(),
   }
-  setStoredVault(vaultData)
+}
 
-  // 4. Create short-lived Access Token
-  const department = deriveDepartment(profile)
-  const { token, expiresAt: accessExp } = createAccessToken({
-    userId: profile.id,
-    email: profile.email,
-    role: profile.role_id || profile.role,
-    department,
-    sessionId,
-  })
+export function clearStoredVault(): void {
+  if (typeof window === 'undefined') return
+  try {
+    localStorage.removeItem(AUTH_CONFIG.PROFILE_CACHE_KEY)
+    localStorage.removeItem('trufocus_auth_vault_v2')
+    localStorage.removeItem('trufocus_active_crm_session_v1')
+  } catch {}
+}
 
-  // 5. Update In-memory cache
-  MEMORY_ACCESS_TOKEN = token
-  MEMORY_TOKEN_EXPIRY = accessExp
+// ─── Authoritative Server-Driven Session Lifecycle ─────────────────────────────
+
+/**
+ * Initializes or updates an active authenticated user in frontend memory
+ */
+export function setAuthenticatedSession(profile: Profile, accessToken: string): void {
+  MEMORY_ACCESS_TOKEN = accessToken
+  MEMORY_TOKEN_EXPIRY = Date.now() + AUTH_CONFIG.ACCESS_TOKEN_LIFETIME_MS
   MEMORY_CURRENT_USER = profile
-
-  // 6. Broadcast login event across tabs
+  setCachedProfile(profile)
   broadcastAuthEvent('LOGIN', { userId: profile.id })
-
-  return {
-    accessToken: token,
-    sessionId,
-    profile,
-  }
 }
 
 /**
  * Validates and restores the session on application load or browser refresh.
- * - Checks whether a valid session exists
- * - If access token is still valid, restores user immediately
- * - If access token expired, uses refresh token to request a new access token
- * - Verifies session is not revoked in database
- * - Checks account is not disabled (is_active !== false)
+ * Calls authoritative server endpoint /api/v1/auth/refresh with HttpOnly cookie.
  */
 export async function validateAndRestoreSession(): Promise<{
   success: boolean
@@ -378,11 +189,11 @@ export async function validateAndRestoreSession(): Promise<{
   accessToken: string | null
   reason?: string
 }> {
-  // 1. Check in-memory token first if active
+  // 1. Check valid in-memory token first
   if (
     MEMORY_CURRENT_USER &&
     MEMORY_ACCESS_TOKEN &&
-    MEMORY_TOKEN_EXPIRY > Date.now() + 30000 // at least 30s remaining
+    MEMORY_TOKEN_EXPIRY > Date.now() + 30000
   ) {
     return {
       success: true,
@@ -391,123 +202,72 @@ export async function validateAndRestoreSession(): Promise<{
     }
   }
 
-  // 2. Retrieve session from vault & cookie
-  const vault = getStoredVault()
-  const cookieToken = getRefreshCookie()
-  const refreshToken = cookieToken || vault?.refreshToken
-
-  if (!vault || !refreshToken) {
-    return { success: false, profile: null, accessToken: null, reason: 'NO_SESSION' }
-  }
-
-  // 3. Verify session expiration time
-  const expiresAtTime = new Date(vault.expiresAt).getTime()
-  if (Date.now() >= expiresAtTime) {
-    await terminateSession()
-    return { success: false, profile: null, accessToken: null, reason: 'SESSION_EXPIRED' }
-  }
-
-  // 4. Verify session in Firestore (if online)
+  // 2. Call backend refresh endpoint (browser transparently attaches HttpOnly cookie)
   try {
-    const sessionRef = doc(db, AUTH_CONFIG.SESSIONS_COLLECTION, vault.sessionId)
-    const snap = await getDoc(sessionRef)
-    if (snap.exists()) {
-      const data = snap.data() as SessionRecord
-      if (data.revokedAt) {
-        await terminateSession()
-        return { success: false, profile: null, accessToken: null, reason: 'SESSION_REVOKED' }
-      }
-      const tokenHash = await hashToken(refreshToken)
-      if (data.tokenHash && data.tokenHash !== tokenHash) {
-        await terminateSession()
-        return { success: false, profile: null, accessToken: null, reason: 'INVALID_TOKEN' }
-      }
-    }
-  } catch (e) {
-    console.warn('[SessionService] Could not reach Firestore session check; using validated vault:', e)
-  }
+    const res = await fetch(`${AUTH_CONFIG.API_BASE_URL}/api/v1/auth/refresh`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Accept': 'application/json',
+      },
+    })
 
-  // 5. Fetch fresh user profile / verify account is active
-  let profile: Profile = vault.cachedProfile
-  try {
-    const cloudProf = await getProfile(vault.userId, vault.userEmail)
-    if (cloudProf) {
-      profile = { ...vault.cachedProfile, ...cloudProf }
-    } else {
-      // Check cached user accounts
-      const cachedAccs = getCachedUserAccounts()
-      const matched = cachedAccs.find((a) => a.id === vault.userId || a.email?.toLowerCase() === vault.userEmail.toLowerCase())
-      if (matched) {
-        profile = {
-          ...profile,
-          full_name: matched.employee_name || profile.full_name,
-          is_active: matched.is_active !== false,
-          role_id: matched.workspace_role || matched.role_id || profile.role_id,
-          role_name: matched.role_name || profile.role_name,
-          module_access: matched.module_access || profile.module_access,
+    if (res.ok) {
+      const data = await res.json()
+      if (data.success && data.accessToken && data.profile) {
+        MEMORY_ACCESS_TOKEN = data.accessToken
+        MEMORY_TOKEN_EXPIRY = Date.now() + (data.expiresIn ? data.expiresIn * 1000 : AUTH_CONFIG.ACCESS_TOKEN_LIFETIME_MS)
+        MEMORY_CURRENT_USER = data.profile
+        setCachedProfile(data.profile)
+
+        return {
+          success: true,
+          profile: data.profile,
+          accessToken: data.accessToken,
         }
       }
     }
-  } catch {}
-
-  // 6. Check if account was disabled by administrator
-  if (profile.is_active === false) {
-    await terminateSession()
-    return { success: false, profile: null, accessToken: null, reason: 'ACCOUNT_DISABLED' }
+  } catch (err) {
+    console.warn('[SessionService] Server session restoration failed or offline:', err)
   }
 
-  // 7. Mint new Access Token
-  const department = deriveDepartment(profile)
-  const { token, expiresAt: accessExp } = createAccessToken({
-    userId: profile.id,
-    email: profile.email,
-    role: profile.role_id || profile.role,
-    department,
-    sessionId: vault.sessionId,
-  })
-
-  // 8. Update in-memory cache and vault
-  MEMORY_ACCESS_TOKEN = token
-  MEMORY_TOKEN_EXPIRY = accessExp
-  MEMORY_CURRENT_USER = profile
-
-  // Refresh cookie lifetime
-  setRefreshCookie(refreshToken, AUTH_CONFIG.REFRESH_TOKEN_LIFETIME_MS)
+  // If server refresh failed, clear memory state
+  MEMORY_ACCESS_TOKEN = null
+  MEMORY_TOKEN_EXPIRY = 0
+  MEMORY_CURRENT_USER = null
+  clearStoredVault()
 
   return {
-    success: true,
-    profile,
-    accessToken: token,
+    success: false,
+    profile: null,
+    accessToken: null,
+    reason: 'NO_VALID_SESSION',
   }
 }
 
 /**
  * Explicitly terminates the current session (Logout).
- * - Marks session revoked in Firestore
- * - Clears cookies and vault
- * - Broadcasts logout to all open tabs
+ * Calls server to revoke refresh token and clear HttpOnly cookie.
  */
 export async function terminateSession(): Promise<void> {
-  const vault = getStoredVault()
-  if (vault?.sessionId) {
-    try {
-      const sessionRef = doc(db, AUTH_CONFIG.SESSIONS_COLLECTION, vault.sessionId)
-      await updateDoc(sessionRef, {
-        revokedAt: new Date().toISOString(),
-      })
-    } catch {}
+  try {
+    await fetch(`${AUTH_CONFIG.API_BASE_URL}/api/v1/auth/logout`, {
+      method: 'POST',
+      credentials: 'include',
+    })
+  } catch (err) {
+    console.warn('[SessionService] Logout request error:', err)
   }
 
-  // Clear in-memory
+  // Clear in-memory state
   MEMORY_ACCESS_TOKEN = null
   MEMORY_TOKEN_EXPIRY = 0
   MEMORY_CURRENT_USER = null
 
-  // Clear cookies and vault
-  clearRefreshCookie()
+  // Clear non-sensitive caches
   clearStoredVault()
 
-  // Notify other tabs
+  // Notify other browser tabs
   broadcastAuthEvent('LOGOUT')
 }
 

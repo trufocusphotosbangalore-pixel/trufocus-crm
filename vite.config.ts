@@ -28,8 +28,32 @@ function openAiApiPlugin() {
           }
         }
 
+        const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`)
+        const pathname = parsedUrl.pathname
+
+        // ─── 0. AUTHENTICATION & SECURITY ENDPOINTS (/api/v1/auth/*) ───
+        if (pathname.startsWith('/api/v1/auth')) {
+          // @ts-ignore
+          const { handleAuthRoute } = await import('./server/auth/router.js')
+          // @ts-ignore
+          const { applySecurityHeaders } = await import('./server/auth/middleware.js')
+          applySecurityHeaders(res)
+          const origin = req.headers.origin || 'http://localhost:5173'
+          res.setHeader('Access-Control-Allow-Origin', origin)
+          res.setHeader('Access-Control-Allow-Credentials', 'true')
+          res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS')
+          res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-User-Role, X-Tenant-Id')
+          if (req.method === 'OPTIONS') {
+            res.statusCode = 204
+            res.end()
+            return
+          }
+          const handled = await handleAuthRoute(req, res, pathname)
+          if (handled) return
+        }
+
         // ─── 1. CHAT COMPLETIONS ENDPOINT (/api/ai/chat) ───
-        if (req.url === '/api/ai/chat' && req.method === 'POST') {
+        if (pathname === '/api/ai/chat' && req.method === 'POST') {
           if (!apiKey) {
             res.statusCode = 500
             res.setHeader('Content-Type', 'application/json')

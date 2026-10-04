@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { initRealtimeCloudListener } from '@/services/cloudSyncService'
+import { initRealtimeCloudListeners } from '@/services/cloudSyncService'
 
 const SYNC_CHANNEL_NAME = 'trufocus_payment_sync'
 const SYNC_STORAGE_KEY = 'trufocus_last_payment_sync_timestamp'
@@ -84,7 +84,7 @@ export function useRealtimeSync(onSync: () => void): void {
     }
 
     // 4. Supabase Cloud DB Realtime listener across devices
-    const unsubscribeCloud = initRealtimeCloudListener(() => {
+    const unsubscribeCloud = initRealtimeCloudListeners(() => {
       triggerDebouncedSync()
     })
 
