@@ -43,11 +43,15 @@ export const AuthContext = createContext<AuthContextValue | null>(null)
 // ─── Provider hook (used in AuthProvider component) ───────────────────────────
 
 export function useAuthProvider(): AuthContextValue {
-  const [user, setUser] = useState<Profile | null>(null)
+  // Initial state from vault/storage for instantaneous hydration
+  const initialVault = sessionService.getStoredVault()
+  const initialProfile = initialVault?.cachedProfile || getSavedSessionProfile()
+
+  const [user, setUser] = useState<Profile | null>(() => initialProfile)
   const [accessToken, setAccessToken] = useState<string | null>(null)
   const [sessionState, setSessionState] = useState<
     'authenticated' | 'unauthenticated' | 'restoring' | 'expired'
-  >('restoring')
+  >(() => (initialProfile ? 'restoring' : 'unauthenticated'))
   const [isLoading, setIsLoading] = useState(true)
 
   const isRestoringRef = useRef(false)
@@ -57,6 +61,7 @@ export function useAuthProvider(): AuthContextValue {
     setUser(profile)
     setAccessToken(token)
     setSessionState('authenticated')
+    saveSessionProfile(profile)
 
     const activeRole = profile.role_id || profile.workspace_role || profile.role
     if (activeRole) {
@@ -91,7 +96,13 @@ export function useAuthProvider(): AuthContextValue {
       }
     } catch (err) {
       console.warn('[AUTH] Error during session restoration:', err)
-      applyUnauthenticated()
+      // Check if we have a valid fallback
+      const fallback = sessionService.getStoredVault()
+      if (fallback?.cachedProfile && new Date(fallback.expiresAt).getTime() > Date.now()) {
+        applyAuthenticatedUser(fallback.cachedProfile, null)
+      } else {
+        applyUnauthenticated()
+      }
     } finally {
       setIsLoading(false)
       isRestoringRef.current = false
@@ -141,8 +152,9 @@ export function useAuthProvider(): AuthContextValue {
         if (result.error) throw new Error(result.error)
         if (!result.data) throw new Error('No user profile returned.')
 
-        // Apply authenticated user from server result
-        applyAuthenticatedUser(result.data, sessionService.getAccessToken())
+        // Create persistent session with refresh & access tokens
+        const session = await sessionService.createSession(result.data)
+        applyAuthenticatedUser(session.profile, session.accessToken)
       } finally {
         setIsLoading(false)
       }

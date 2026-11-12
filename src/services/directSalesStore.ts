@@ -20,17 +20,25 @@ const DIRECT_SALES_CATALOG_KEY = 'trufocus_crm_direct_sales_catalog_v1'
 
 export const DEFAULT_DIRECT_SALES_CATALOG: DirectSalesCatalogItem[] = []
 
-let memoryDirectCatalog: DirectSalesCatalogItem[] = []
-let memoryDirectInvoices: DirectSalesInvoice[] = []
-
 // ─── Catalog Getters & Setters ────────────────────────────────────────────────
 
 export function getDirectSalesCatalog(): DirectSalesCatalogItem[] {
-  return memoryDirectCatalog
+  try {
+    const raw = localStorage.getItem(DIRECT_SALES_CATALOG_KEY)
+    if (raw) return JSON.parse(raw)
+  } catch (e) {
+    console.error(e)
+  }
+  return []
 }
 
 export function saveDirectSalesCatalog(catalog: DirectSalesCatalogItem[]): void {
-  memoryDirectCatalog = catalog
+  try {
+    localStorage.setItem(DIRECT_SALES_CATALOG_KEY, JSON.stringify(catalog))
+    supabase.from('direct_sales_catalog').upsert({ id: 'main', data: catalog, updated_at: new Date().toISOString() }).then(() => {})
+  } catch (e) {
+    console.error(e)
+  }
 }
 
 export function saveCatalogItem(item: Partial<DirectSalesCatalogItem>): DirectSalesCatalogItem {
@@ -137,12 +145,25 @@ export function toggleCatalogItemStatus(id: string, isActive: boolean): boolean 
 // ─── Invoice Getters & Setters ────────────────────────────────────────────────
 
 export function getDirectSalesInvoices(): DirectSalesInvoice[] {
-  return [...memoryDirectInvoices].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+  let list: DirectSalesInvoice[] = []
+  try {
+    const raw = localStorage.getItem(DIRECT_SALES_INVOICES_KEY)
+    if (raw) list = JSON.parse(raw)
+  } catch (e) {
+    console.error(e)
+  }
+
+  return list.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
 }
 
 export function saveDirectSalesInvoices(invoices: DirectSalesInvoice[]): void {
-  memoryDirectInvoices = invoices
-  broadcastPaymentSync()
+  try {
+    localStorage.setItem(DIRECT_SALES_INVOICES_KEY, JSON.stringify(invoices))
+    supabase.from('direct_sales_invoices').upsert({ id: 'main', data: invoices, updated_at: new Date().toISOString() }).then(() => {})
+    broadcastPaymentSync()
+  } catch (e) {
+    console.error(e)
+  }
 }
 
 // ─── POS Invoice Creation ─────────────────────────────────────────────────────

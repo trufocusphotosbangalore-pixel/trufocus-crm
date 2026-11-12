@@ -84,12 +84,17 @@ function seedInitialAttendance(dateStr: string, employees: UserAccount[]): Atten
   })
 }
 
-let memoryAttendance: Record<string, AttendanceRecord[]> = {}
-
 export function loadAttendanceRecords(dateStr?: string): AttendanceRecord[] {
   const targetDate = dateStr || new Date().toISOString().split('T')[0]
-  if (memoryAttendance[targetDate]) {
-    return [...memoryAttendance[targetDate]]
+  if (typeof window === 'undefined') return []
+  
+  try {
+    const raw = localStorage.getItem(`${STORAGE_KEY}_${targetDate}`)
+    if (raw) {
+      return JSON.parse(raw)
+    }
+  } catch (e) {
+    console.warn('[AttendanceStore] Error loading attendance:', e)
   }
 
   // Seed default dataset if missing
@@ -100,13 +105,20 @@ export function loadAttendanceRecords(dateStr?: string): AttendanceRecord[] {
 }
 
 export function saveAttendanceRecords(dateStr: string, records: AttendanceRecord[]) {
-  memoryAttendance[dateStr] = [...records]
-  if (typeof window !== 'undefined') {
+  if (typeof window === 'undefined') return
+  try {
+    localStorage.setItem(`${STORAGE_KEY}_${dateStr}`, JSON.stringify(records))
     window.dispatchEvent(new CustomEvent('trufocus_attendance_updated', { detail: { date: dateStr } }))
+  } catch (e) {
+    console.error('[AttendanceStore] Error saving attendance:', e)
   }
 }
 
 function loadCachedEmployeesSync(): UserAccount[] {
+  try {
+    const raw = localStorage.getItem('trufocus_crm_user_accounts_v1')
+    if (raw) return JSON.parse(raw)
+  } catch {}
   return [
     {
       id: 'acc_admin_owner',

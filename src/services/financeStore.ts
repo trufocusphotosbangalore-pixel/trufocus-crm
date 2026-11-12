@@ -30,18 +30,28 @@ const DEFAULT_PAYOUTS: TeamPayout[] = []
 const DEFAULT_PROJECT_EXPENSES: ProjectExpense[] = []
 const DEFAULT_COMPANY_EXPENSES: CompanyExpense[] = []
 
-// In-Memory Financial Stores (PHASE 5A: ZERO LocalStorage Business Persistence)
-let memoryPayments: PaymentRecord[] = []
-let memoryPayouts: TeamPayout[] = []
-let memoryProjectExpenses: ProjectExpense[] = []
-let memoryCompanyExpenses: CompanyExpense[] = []
-let memoryInvoices: InvoiceRecord[] = []
-let memoryAuditLogs: FinancialAuditLog[] = []
-
 // ─── Getters & Setters ────────────────────────────────────────────────────────
 
 export function getPayments(): PaymentRecord[] {
-  let list: PaymentRecord[] = filterOutLegacyDemoItems(memoryPayments)
+  let list: PaymentRecord[] = []
+  try {
+    const raw = localStorage.getItem(PAYMENTS_KEY)
+    if (raw) list = JSON.parse(raw)
+    else list = DEFAULT_PAYMENTS
+  } catch (e) {
+    console.error(e)
+    list = DEFAULT_PAYMENTS
+  }
+
+  const rawLen = list.length
+  list = filterOutLegacyDemoItems(list)
+  if (list.length !== rawLen) {
+    try {
+      localStorage.setItem(PAYMENTS_KEY, JSON.stringify(list))
+    } catch (e) {
+      console.error(e)
+    }
+  }
 
   const activeWOs = getLocalWorkOrders().filter((w) => !w.deleted_at && w.status !== 'deleted')
   const activeIds = new Set(activeWOs.map((w) => w.id))
@@ -54,48 +64,105 @@ export function getPayments(): PaymentRecord[] {
   let newlyHydrated = false
 
   activeWOs.forEach((wo) => {
-    const woLedger = wo.payment?.ledger || []
-    woLedger.forEach((entry) => {
-      const alreadyIncluded = existingIds.has(entry.id) || (entry.transaction_ref && existingRefs.has(entry.transaction_ref))
-      if (!alreadyIncluded) {
-        newlyHydrated = true
-        existingIds.add(entry.id)
-        if (entry.transaction_ref) existingRefs.add(entry.transaction_ref)
+    // 1. Check if Work Order has ledger entries and hydrate them
+    const ledger = wo.payment?.ledger || []
+    if (ledger.length > 0) {
+      ledger.forEach((l, idx) => {
+        const itemID = l.id || `pay-${wo.id}-${idx}`
+        const itemRef = l.transaction_ref || `RCT-${wo.work_order_number}-${idx + 1}`
+        if (!existingIds.has(itemID) && !existingRefs.has(itemRef)) {
+          const newRec: PaymentRecord = {
+            id: itemID,
+            receipt_number: itemRef.startsWith('RCT') || itemRef.startsWith('RCPT') ? itemRef : `RCT-${wo.work_order_number}-${idx + 1}`,
+            work_order_id: wo.id,
+            work_order_number: wo.work_order_number,
+            customer_name: wo.customer_name,
+            amount: Number(l.amount) || 0,
+            payment_date: l.payment_date || wo.created_at || new Date().toISOString().split('T')[0],
+            payment_mode: (l.payment_mode as any) || 'upi',
+            transaction_ref: l.transaction_ref || itemRef,
+            received_by: l.received_by || 'Studio Accounts',
+            remarks: l.notes || 'Payment Received',
+            status: 'completed',
+            created_at: l.created_at || l.payment_date || new Date().toISOString(),
+          }
+          list.push(newRec)
+          existingIds.add(itemID)
+          existingRefs.add(itemRef)
+          newlyHydrated = true
+        }
+      })
+    }
 
-        list.push({
-          id: entry.id,
-          receipt_number: entry.transaction_ref || `RCT-${wo.work_order_number}-${entry.id.slice(-4)}`,
+    // 2. Reconcile total received amount on Work Order vs total in payments list
+    const recAmt = typeof wo.payment?.amount_received === 'number' ? wo.payment.amount_received : (wo.amount_received || 0)
+    const woExistingPaymentsSum = list
+      .filter((p) => (p.work_order_id === wo.id || p.work_order_number === wo.work_order_number) && p.status === 'completed')
+      .reduce((sum, item) => sum + (item.amount || 0), 0)
+
+    if (recAmt > woExistingPaymentsSum) {
+      const diffAmount = recAmt - woExistingPaymentsSum
+      const synthId = `pay-adv-${wo.id}`
+      const synthRef = `RCT-${wo.work_order_number}-ADV`
+
+      if (!existingIds.has(synthId) && !existingRefs.has(synthRef)) {
+        const newRec: PaymentRecord = {
+          id: synthId,
+          receipt_number: synthRef,
           work_order_id: wo.id,
           work_order_number: wo.work_order_number,
           customer_name: wo.customer_name,
-          payment_date: entry.payment_date,
-          amount: typeof entry.amount === 'number' ? entry.amount : parseFloat(String(entry.amount || '0')) || 0,
-          payment_mode: (entry.payment_mode as any) || 'upi',
-          transaction_ref: entry.transaction_ref || '',
-          received_by: entry.received_by || 'Studio Accounts',
+          amount: diffAmount,
+          payment_date: wo.booking_date || wo.created_at || new Date().toISOString().split('T')[0],
+          payment_mode: 'upi',
+          transaction_ref: synthRef,
+          received_by: 'Studio Accounts',
+          remarks: 'Advance Booking Payment',
           status: 'completed',
-          created_at: entry.created_at || new Date().toISOString(),
-          remarks: entry.notes || '',
-        })
+          created_at: wo.created_at || new Date().toISOString(),
+        }
+        list.push(newRec)
+        existingIds.add(synthId)
+        existingRefs.add(synthRef)
+        newlyHydrated = true
       }
-    })
+    }
   })
 
   if (newlyHydrated) {
-    memoryPayments = list
+    try {
+      localStorage.setItem(PAYMENTS_KEY, JSON.stringify(list))
+    } catch (e) {
+      console.error(e)
+    }
   }
 
   return list.filter((p) => activeIds.has(p.work_order_id) || activeWOnums.has(p.work_order_number))
 }
 
 export function savePayments(payments: PaymentRecord[]): void {
-  const cleanPayments = filterOutLegacyDemoItems(payments)
-  memoryPayments = cleanPayments
-  broadcastPaymentSync()
+  try {
+    const cleanPayments = filterOutLegacyDemoItems(payments)
+    localStorage.setItem(PAYMENTS_KEY, JSON.stringify(cleanPayments))
+    pushEntityToCloud('finance_payments', 'main', cleanPayments)
+    broadcastPaymentSync()
+  } catch (e) {
+    console.error(e)
+  }
 }
 
 export function getTeamPayouts(): TeamPayout[] {
-  const list = filterOutLegacyDemoItems(memoryPayouts)
+  let list: TeamPayout[] = []
+  try {
+    const raw = localStorage.getItem(PAYOUTS_KEY)
+    if (raw) list = JSON.parse(raw)
+    else list = DEFAULT_PAYOUTS
+  } catch (e) {
+    console.error(e)
+    list = DEFAULT_PAYOUTS
+  }
+
+  list = filterOutLegacyDemoItems(list)
   const activeWOs = getLocalWorkOrders().filter((w) => !w.deleted_at && w.status !== 'deleted')
   const activeIds = new Set(activeWOs.map((w) => w.id))
   const activeWOnums = new Set(activeWOs.map((w) => w.work_order_number))
@@ -104,12 +171,27 @@ export function getTeamPayouts(): TeamPayout[] {
 }
 
 export function saveTeamPayouts(payouts: TeamPayout[]): void {
-  memoryPayouts = filterOutLegacyDemoItems(payouts)
-  broadcastPaymentSync()
+  try {
+    const clean = filterOutLegacyDemoItems(payouts)
+    localStorage.setItem(PAYOUTS_KEY, JSON.stringify(clean))
+    broadcastPaymentSync()
+  } catch (e) {
+    console.error(e)
+  }
 }
 
 export function getProjectExpenses(): ProjectExpense[] {
-  const list = filterOutLegacyDemoItems(memoryProjectExpenses)
+  let list: ProjectExpense[] = []
+  try {
+    const raw = localStorage.getItem(PROJECT_EXPENSES_KEY)
+    if (raw) list = JSON.parse(raw)
+    else list = DEFAULT_PROJECT_EXPENSES
+  } catch (e) {
+    console.error(e)
+    list = DEFAULT_PROJECT_EXPENSES
+  }
+
+  list = filterOutLegacyDemoItems(list)
   const activeWOs = getLocalWorkOrders().filter((w) => !w.deleted_at && w.status !== 'deleted')
   const activeIds = new Set(activeWOs.map((w) => w.id))
   const activeWOnums = new Set(activeWOs.map((w) => w.work_order_number))
@@ -118,21 +200,45 @@ export function getProjectExpenses(): ProjectExpense[] {
 }
 
 export function saveProjectExpenses(expenses: ProjectExpense[]): void {
-  memoryProjectExpenses = filterOutLegacyDemoItems(expenses)
-  broadcastPaymentSync()
+  try {
+    const clean = filterOutLegacyDemoItems(expenses)
+    localStorage.setItem(PROJECT_EXPENSES_KEY, JSON.stringify(clean))
+    broadcastPaymentSync()
+  } catch (e) {
+    console.error(e)
+  }
 }
 
 export function getCompanyExpenses(): CompanyExpense[] {
-  return memoryCompanyExpenses.length > 0 ? memoryCompanyExpenses : DEFAULT_COMPANY_EXPENSES
+  try {
+    const raw = localStorage.getItem(COMPANY_EXPENSES_KEY)
+    if (raw) return JSON.parse(raw)
+  } catch (e) {
+    console.error(e)
+  }
+  localStorage.setItem(COMPANY_EXPENSES_KEY, JSON.stringify(DEFAULT_COMPANY_EXPENSES))
+  return DEFAULT_COMPANY_EXPENSES
 }
 
 export function saveCompanyExpenses(expenses: CompanyExpense[]): void {
-  memoryCompanyExpenses = expenses
-  broadcastPaymentSync()
+  try {
+    localStorage.setItem(COMPANY_EXPENSES_KEY, JSON.stringify(expenses))
+    broadcastPaymentSync()
+  } catch (e) {
+    console.error(e)
+  }
 }
 
 export function getInvoices(): InvoiceRecord[] {
-  const list = filterOutLegacyDemoItems(memoryInvoices)
+  let list: InvoiceRecord[] = []
+  try {
+    const raw = localStorage.getItem(INVOICES_KEY)
+    if (raw) list = JSON.parse(raw)
+  } catch (e) {
+    console.error(e)
+  }
+
+  list = filterOutLegacyDemoItems(list)
   const activeWOs = getLocalWorkOrders().filter((w) => !w.deleted_at && w.status !== 'deleted')
   const activeIds = new Set(activeWOs.map((w) => w.id))
   const activeWOnums = new Set(activeWOs.map((w) => w.work_order_number))
@@ -141,8 +247,13 @@ export function getInvoices(): InvoiceRecord[] {
 }
 
 export function saveInvoices(invoices: InvoiceRecord[]): void {
-  memoryInvoices = filterOutLegacyDemoItems(invoices)
-  broadcastPaymentSync()
+  try {
+    const clean = filterOutLegacyDemoItems(invoices)
+    localStorage.setItem(INVOICES_KEY, JSON.stringify(clean))
+    broadcastPaymentSync()
+  } catch (e) {
+    console.error(e)
+  }
 }
 
 // ─── Work Order Finance Groups Calculation ───────────────────────────────────
@@ -224,7 +335,13 @@ export interface FinancialAuditLog {
 }
 
 export function getFinancialAuditLogs(): FinancialAuditLog[] {
-  return memoryAuditLogs
+  try {
+    const raw = localStorage.getItem(FINANCIAL_AUDIT_KEY)
+    if (raw) return JSON.parse(raw)
+  } catch (e) {
+    console.error(e)
+  }
+  return []
 }
 
 export function logFinancialAudit(
@@ -234,6 +351,7 @@ export function logFinancialAudit(
   work_order_number?: string,
   performed_by = 'Studio Accounts'
 ): void {
+  const logs = getFinancialAuditLogs()
   const newEntry: FinancialAuditLog = {
     id: `fa-${Date.now()}`,
     action,
@@ -243,7 +361,11 @@ export function logFinancialAudit(
     details,
     timestamp: new Date().toISOString(),
   }
-  memoryAuditLogs = [newEntry, ...memoryAuditLogs]
+  try {
+    localStorage.setItem(FINANCIAL_AUDIT_KEY, JSON.stringify([newEntry, ...logs]))
+  } catch (e) {
+    console.error(e)
+  }
 }
 
 // ─── Work Order Central Sync & Full Audit Reconciliation ─────────────────────

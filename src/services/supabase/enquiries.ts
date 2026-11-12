@@ -54,19 +54,107 @@ function deduplicateEnquiries(items: Enquiry[]): Enquiry[] {
   return Array.from(byEnquiryNumber.values())
 }
 
-let memoryEnquiries: Enquiry[] = [INITIAL_DEMO_ENQUIRY]
-
 export function fetchEnquiriesLocal(): Enquiry[] {
-  if (memoryEnquiries.length === 0) {
-    memoryEnquiries = [INITIAL_DEMO_ENQUIRY]
+  let list: Enquiry[] = []
+  try {
+    const raw = localStorage.getItem(LOCAL_STORAGE_ENQ_KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      if (Array.isArray(parsed)) list = parsed
+    }
+  } catch (e) {
+    console.error('Error loading local enquiries', e)
   }
-  return [...memoryEnquiries]
+
+  if (list.length === 0) {
+    list = [INITIAL_DEMO_ENQUIRY]
+  }
+
+  // Auto-sync any Quotations that exist in localStorage but are missing from Enquiries list
+  try {
+    const rawQtn = localStorage.getItem('trufocus_crm_quotations_v1')
+    if (rawQtn) {
+      const qtns = JSON.parse(rawQtn)
+      if (Array.isArray(qtns)) {
+        let added = false
+        qtns.forEach((q: any) => {
+          const seqStr = q.quotation_number ? q.quotation_number.replace(/\D/g, '').slice(-3) : '001'
+          const expectedEnqNo = q.enquiry_number || `ENQ-${new Date().getFullYear()}-${seqStr}`
+
+          const exists = list.some(
+            (e) =>
+              (q.enquiry_id && e.id === q.enquiry_id) ||
+              (q.enquiry_number && e.enquiry_number.toUpperCase() === q.enquiry_number.toUpperCase()) ||
+              (q.quotation_number && e.quotation_number === q.quotation_number) ||
+              (expectedEnqNo && e.enquiry_number.toUpperCase() === expectedEnqNo.toUpperCase()) ||
+              (q.id && e.quotation_id === q.id)
+          )
+
+          if (!exists && q.quotation_number) {
+            const statusMap: Record<string, any> = {
+              accepted: 'booked',
+              rejected: 'rejected',
+              sent: 'quotation_sent',
+              change_requested: 'customer_reviewing',
+              viewed: 'customer_reviewing',
+            }
+
+            const synthEnquiry: Enquiry = {
+              id: q.enquiry_id || `enq-${q.id || Date.now()}`,
+              enquiry_number: expectedEnqNo,
+              customer_name: q.customer_name || 'Client',
+              mobile: q.mobile || '+91 98765 43210',
+              alternate_mobile: null,
+              email: q.email || null,
+              event_type: (q.event_type?.toLowerCase().includes('wedding') ? 'wedding' : 'wedding') as any,
+              event_date: q.events?.[0]?.event_date || null,
+              event_time: q.events?.[0]?.event_time || null,
+              venue: q.events?.[0]?.venue || null,
+              location: null,
+              budget: q.final_amount || q.package_amount || 85000,
+              source: 'website',
+              status: statusMap[q.status] || 'quotation_sent',
+              assigned_to: 'usr-admin',
+              notes: `[Quotation ${q.quotation_number}]: Auto-synced proposal`,
+              preferred_contact_method: 'whatsapp',
+              quotation_id: q.id,
+              quotation_number: q.quotation_number,
+              quotation_status: q.status,
+              created_at: q.created_at || new Date().toISOString(),
+              updated_at: new Date().toISOString(),
+              created_by: 'usr-admin',
+              deleted_at: null,
+            }
+            list.unshift(synthEnquiry)
+            added = true
+          }
+        })
+        if (added) {
+          list = deduplicateEnquiries(list)
+          saveLocalEnquiries(list)
+        }
+      }
+    }
+  } catch (e) {
+    console.warn('[Enquiries] Error syncing quotation entries into enquiries:', e)
+  }
+
+  const cleanList = deduplicateEnquiries(list)
+  if (cleanList.length !== list.length) {
+    saveLocalEnquiries(cleanList)
+  }
+
+  return cleanList
 }
 
 export function saveLocalEnquiries(enquiries: Enquiry[]): void {
   const deduped = deduplicateEnquiries(enquiries)
-  memoryEnquiries = deduped
-  pushEntityToCloud('enquiries', 'main', deduped)
+  try {
+    localStorage.setItem(LOCAL_STORAGE_ENQ_KEY, JSON.stringify(deduped))
+    pushEntityToCloud('enquiries', 'main', deduped)
+  } catch (e) {
+    console.error('Failed saving local enquiries', e)
+  }
 }
 
 // ─── Date Range Boundaries ───────────────────────────────────────────────────

@@ -152,21 +152,50 @@ const DEFAULT_TEAM_MEMBERS: UserRoleAssignment[] = []
 
 import { pushEntityToCloud } from '@/services/cloudSyncService'
 
-let memoryRoleConfigs: RolePermissionConfig[] = [...CANONICAL_29_DEFAULT_ROLES]
-let memoryActiveRoleId: string = 'manager'
-let memoryUserAssignments: UserRoleAssignment[] = []
-let memoryAuditLogs: PermissionAuditLog[] = []
-
 export function loadAllRoleConfigs(): RolePermissionConfig[] {
-  if (!memoryRoleConfigs || memoryRoleConfigs.length === 0) {
-    memoryRoleConfigs = [...CANONICAL_29_DEFAULT_ROLES]
+  let roles: RolePermissionConfig[] = []
+  try {
+    const raw = localStorage.getItem(ROLES_STORAGE_KEY)
+    if (raw) roles = JSON.parse(raw)
+  } catch (e) {
+    console.error('Error loading roles:', e)
   }
-  return [...memoryRoleConfigs]
+
+  if (!roles || roles.length === 0) {
+    roles = [...CANONICAL_29_DEFAULT_ROLES]
+    saveAllRoleConfigs(roles, true)
+  } else {
+    // Ensure all 29 canonical default roles exist
+    let updated = false
+    CANONICAL_29_DEFAULT_ROLES.forEach((defRole) => {
+      const idx = roles.findIndex((r) => r.role_id === defRole.role_id || r.role_name.toLowerCase() === defRole.role_name.toLowerCase())
+      if (idx === -1) {
+        roles.push(defRole)
+        updated = true
+      } else {
+        // Enforce is_default flag & production_stage
+        if (!roles[idx].is_custom) {
+          roles[idx].is_default = true
+          roles[idx].production_stage = defRole.production_stage
+          if (!roles[idx].modules?.['enquiries']?.create) {
+            roles[idx].modules = defRole.modules
+            roles[idx].work_order_actions = defRole.work_order_actions
+            updated = true
+          }
+        }
+      }
+    })
+    if (updated) {
+      saveAllRoleConfigs(roles, true)
+    }
+  }
+
+  return roles
 }
 
 export function saveAllRoleConfigs(configs: RolePermissionConfig[], skipBroadcast = false): void {
   try {
-    memoryRoleConfigs = [...configs]
+    localStorage.setItem(ROLES_STORAGE_KEY, JSON.stringify(configs))
     pushEntityToCloud('role_permissions', 'main', configs)
     if (!skipBroadcast) broadcastSync()
   } catch (e) {
@@ -175,12 +204,16 @@ export function saveAllRoleConfigs(configs: RolePermissionConfig[], skipBroadcas
 }
 
 export function getActiveRoleId(): string {
-  return memoryActiveRoleId || 'manager'
+  try {
+    return localStorage.getItem(ACTIVE_ROLE_KEY) || 'manager'
+  } catch {
+    return 'manager'
+  }
 }
 
 export function setActiveRoleId(roleId: string): void {
   try {
-    memoryActiveRoleId = roleId
+    localStorage.setItem(ACTIVE_ROLE_KEY, roleId)
     broadcastSync()
   } catch (e) {
     console.error('Error setting active role:', e)
@@ -188,12 +221,18 @@ export function setActiveRoleId(roleId: string): void {
 }
 
 export function loadUserAssignments(): UserRoleAssignment[] {
-  return [...memoryUserAssignments]
+  try {
+    const raw = localStorage.getItem(MEMBER_ROLES_KEY)
+    if (raw) return JSON.parse(raw)
+  } catch (e) {
+    console.error('Error loading member assignments:', e)
+  }
+  return DEFAULT_TEAM_MEMBERS
 }
 
 export function saveUserAssignments(members: UserRoleAssignment[]): void {
   try {
-    memoryUserAssignments = [...members]
+    localStorage.setItem(MEMBER_ROLES_KEY, JSON.stringify(members))
     pushEntityToCloud('user_role_assignments', 'main', members)
     broadcastSync()
   } catch (e) {
@@ -202,7 +241,13 @@ export function saveUserAssignments(members: UserRoleAssignment[]): void {
 }
 
 export function loadAuditLogs(): PermissionAuditLog[] {
-  return [...memoryAuditLogs]
+  try {
+    const raw = localStorage.getItem(AUDIT_LOGS_KEY)
+    if (raw) return JSON.parse(raw)
+  } catch (e) {
+    console.error('Error loading audit logs:', e)
+  }
+  return []
 }
 
 export function logPermissionAction(
@@ -211,6 +256,7 @@ export function logPermissionAction(
   targetRole: string,
   details: string
 ): void {
+  const logs = loadAuditLogs()
   const newEntry: PermissionAuditLog = {
     id: 'log_' + Date.now(),
     action,
@@ -219,7 +265,11 @@ export function logPermissionAction(
     details,
     created_at: new Date().toISOString(),
   }
-  memoryAuditLogs = [newEntry, ...memoryAuditLogs]
+  try {
+    localStorage.setItem(AUDIT_LOGS_KEY, JSON.stringify([newEntry, ...logs]))
+  } catch (e) {
+    console.error('Error logging permission action:', e)
+  }
 }
 
 export function createCustomRole(

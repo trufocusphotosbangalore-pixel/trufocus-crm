@@ -91,10 +91,14 @@ function broadcastJobRolesUpdate() {
   }
 }
 
-let memoryJobRoles: JobRoleItem[] = [...DEFAULT_JOB_ROLES]
-
 export function getAllJobRoles(): JobRoleItem[] {
-  return [...memoryJobRoles]
+  try {
+    const raw = localStorage.getItem(JOB_ROLES_KEY)
+    if (raw) return JSON.parse(raw)
+  } catch (e) {
+    console.error('Error loading job roles', e)
+  }
+  return DEFAULT_JOB_ROLES
 }
 
 export function getJobRoles(): JobRoleItem[] {
@@ -124,7 +128,7 @@ export function getJobRolesByCategory(): Record<JobRoleCategory, JobRoleItem[]> 
 
 export function saveAllJobRoles(roles: JobRoleItem[]): void {
   try {
-    memoryJobRoles = [...roles]
+    localStorage.setItem(JOB_ROLES_KEY, JSON.stringify(roles))
     pushEntityToCloud('job_roles', 'main', roles)
     broadcastJobRolesUpdate()
   } catch (e) {
