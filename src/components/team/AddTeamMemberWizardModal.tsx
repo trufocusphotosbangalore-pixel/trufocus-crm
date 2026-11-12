@@ -194,6 +194,14 @@ export function AddTeamMemberWizardModal({
       const employmentType: EmploymentType =
         engagement === 'in_house' ? 'in_house' : 'freelancer'
 
+      const allRoleConfigs = loadAllRoleConfigs()
+      const selectedRoleNames = Array.from(selectedWorkRoleIds).map((idOrName) => {
+        const found = allRoleConfigs.find(
+          (r) => r.role_id.toLowerCase() === idOrName.toLowerCase() || r.role_name.toLowerCase() === idOrName.toLowerCase()
+        )
+        return found ? found.role_name : idOrName
+      })
+
       const createdEmp = await createEmployeeInCloud(
         {
           employee_id: generatedEmpId,
@@ -207,13 +215,8 @@ export function AddTeamMemberWizardModal({
           department: wsRole === 'owner' ? 'Executive' : wsRole === 'administrator' ? 'Administration' : wsRole === 'manager' ? 'Management' : 'Operations',
           employment_type: employmentType,
           team_type: employmentType,
-          specializations: [
-            employeeType,
-            paymentType,
-            ...(address ? [`Address: ${address}`] : []),
-            ...(notes ? [`Notes: ${notes}`] : []),
-          ],
-          job_roles: Array.from(selectedWorkRoleIds),
+          specializations: selectedRoleNames,
+          job_roles: selectedRoleNames,
           account_status: status === 'active' ? 'active' : 'inactive',
           login_enabled: hasLogin,
           password_hash: hasLogin ? (password || '') : '',

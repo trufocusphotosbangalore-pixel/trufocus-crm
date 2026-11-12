@@ -1,13 +1,19 @@
-import { getCachedUserAccounts, updateUserAccount, deleteUserAccount as deleteUserAcc } from '@/services/employeeService'
+import {
+  getCachedUserAccounts,
+  updateUserAccount,
+  updateEmployeeInCloud,
+  deleteUserAccount as deleteUserAcc,
+  extractOperationalRolesFromAccount,
+} from '@/services/employeeService'
+import { getWorkRolesForEmployee, syncEmployeeWorkRoles } from '@/services/employeeWorkRolesService'
 import type { TeamMember, DepartmentName } from '@/types/team'
 
 export function getTeamMemberFromAccount(a: any): TeamMember {
+  const workRoles = a?.id ? getWorkRolesForEmployee(a.id).map((r) => r.role_name) : []
   const rolesArray =
-    a.specializations && a.specializations.length > 0
-      ? a.specializations
-      : a.job_roles && a.job_roles.length > 0
-      ? a.job_roles
-      : [a.role_name || 'Staff']
+    workRoles.length > 0
+      ? workRoles
+      : extractOperationalRolesFromAccount(a)
 
   return {
     id: a.id,
@@ -19,7 +25,8 @@ export function getTeamMemberFromAccount(a: any): TeamMember {
     photo_url: a.profile_photo || '',
     team_type: (a.employment_type === 'freelancer' || a.team_type === 'freelancer' || a.employment_type === 'vendor') ? 'freelancer' : 'in_house',
     job_roles: rolesArray,
-    job_role: rolesArray[0],
+    job_role: (rolesArray[0] || '') as any,
+    workspace_role: a.workspace_role || a.role_name || 'Staff',
     department: (a.department as DepartmentName) || 'Photography',
     experience_years: 3,
     availability: (a.account_status === 'active' || a.is_active !== false) ? 'available' : 'busy',
@@ -30,7 +37,7 @@ export function getTeamMemberFromAccount(a: any): TeamMember {
     joining_date: a.created_at?.split('T')[0] || new Date().toISOString().split('T')[0],
     created_at: a.created_at,
     updated_at: a.updated_at,
-  }
+  } as TeamMember
 }
 
 /**
@@ -48,11 +55,43 @@ export function saveTeamMembers(_members: TeamMember[]): void {
 
 export function saveTeamMember(member: Partial<TeamMember>): TeamMember {
   if (member.id) {
+    const roles = Array.isArray(member.job_roles)
+      ? member.job_roles
+      : member.job_role
+      ? [member.job_role]
+      : []
+
+    syncEmployeeWorkRoles(member.id, roles)
     updateUserAccount(member.id, {
       employee_name: member.full_name,
       mobile: member.mobile_number,
       email: member.email_address,
-      specializations: member.job_roles || (member.job_role ? [member.job_role] : undefined),
+      job_roles: roles,
+      specializations: roles,
+      department: member.department,
+      employment_type: member.team_type,
+      team_type: member.team_type,
+    })
+  }
+  const members = getTeamMembers()
+  return members.find((m) => m.id === member.id) || members[0]
+}
+
+export async function saveTeamMemberAsync(member: Partial<TeamMember>): Promise<TeamMember> {
+  if (member.id) {
+    const roles = Array.isArray(member.job_roles)
+      ? member.job_roles
+      : member.job_role
+      ? [member.job_role]
+      : []
+
+    syncEmployeeWorkRoles(member.id, roles)
+    await updateEmployeeInCloud(member.id, {
+      employee_name: member.full_name,
+      mobile: member.mobile_number,
+      email: member.email_address,
+      job_roles: roles,
+      specializations: roles,
       department: member.department,
       employment_type: member.team_type,
       team_type: member.team_type,

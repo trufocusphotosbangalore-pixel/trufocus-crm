@@ -216,7 +216,7 @@ export function AssignTeamModal({
                           {empName}
                         </h4>
                         <p className="text-[11px] text-gray-500 font-medium">
-                          {(emp.job_roles || [emp.job_role || 'Staff']).join(', ')} • {emp.department || 'Production'} •{' '}
+                          {(emp.job_roles && emp.job_roles.length > 0 ? emp.job_roles.join(', ') : 'No work roles assigned')} • {emp.department || 'Production'} •{' '}
                           {isInHouse ? 'In-House' : 'Freelancer'}
                         </p>
                       </div>

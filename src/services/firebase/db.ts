@@ -15,15 +15,32 @@ export async function fetchCollectionData<T = any>(collectionName: string): Prom
     const items: T[] = []
     snapshot.forEach((d) => {
       const data = d.data()
-      // If data is wrapped in a payload/data envelope or direct record
-      if (data && data.data !== undefined) {
-        if (Array.isArray(data.data)) {
-          items.push(...data.data)
-        } else {
-          items.push({ id: d.id, ...data.data })
+      let current: any = data
+      let guard = 0
+      while (
+        current &&
+        typeof current === 'object' &&
+        !Array.isArray(current) &&
+        current.data !== undefined &&
+        current.data !== null &&
+        guard < 5
+      ) {
+        if (Array.isArray(current.data)) {
+          current = current.data
+          break
         }
-      } else {
-        items.push({ id: d.id, ...data } as unknown as T)
+        if (typeof current.data === 'object') {
+          current = { id: d.id, ...current.data }
+          guard++
+        } else {
+          current = current.data
+          break
+        }
+      }
+      if (Array.isArray(current)) {
+        items.push(...current)
+      } else if (current && typeof current === 'object') {
+        items.push({ id: d.id, ...current } as unknown as T)
       }
     })
     return items

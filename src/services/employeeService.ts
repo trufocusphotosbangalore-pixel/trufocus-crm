@@ -183,12 +183,121 @@ export function markEmployeeAsDeleted(ids: string[]): void {
   } catch (e) {}
 }
 
+const LOCAL_ACCOUNTS_STORAGE_KEY = 'trufocus_crm_user_accounts_v1'
+
+const NON_OPERATIONAL_METADATA_TAGS = new Set([
+  'team member',
+  'freelancer',
+  'vendor',
+  'intern',
+  'monthly salary',
+  'commission based',
+  'per shoot',
+  'per shoot / event',
+  'per day',
+  'hourly',
+  'general staff',
+  'staff',
+])
+
+export function normalizeOperationalRoles(rawRoles?: unknown): string[] {
+  if (!Array.isArray(rawRoles)) return []
+  const allConfigs = loadAllRoleConfigs()
+  const result: string[] = []
+  const seen = new Set<string>()
+
+  for (const item of rawRoles) {
+    if (typeof item !== 'string') continue
+    const trimmed = item.trim()
+    if (!trimmed) continue
+    const lower = trimmed.toLowerCase()
+    if (NON_OPERATIONAL_METADATA_TAGS.has(lower)) continue
+    if (lower.startsWith('address:') || lower.startsWith('notes:')) continue
+
+    const matched = allConfigs.find(
+      (r) => r.role_id.toLowerCase() === lower || r.role_name.toLowerCase() === lower
+    )
+    const canonicalName = matched ? matched.role_name : trimmed
+    const dedupKey = canonicalName.toLowerCase()
+    if (!seen.has(dedupKey)) {
+      seen.add(dedupKey)
+      result.push(canonicalName)
+    }
+  }
+  return result
+}
+
+export function extractOperationalRolesFromAccount(a: Partial<UserAccount>): string[] {
+  const hasJobRolesArray = Array.isArray(a.job_roles)
+  const hasSpecsArray = Array.isArray(a.specializations)
+
+  if (hasJobRolesArray) {
+    if (a.job_roles!.length === 0) {
+      return []
+    }
+    const fromJobRoles = normalizeOperationalRoles(a.job_roles)
+    if (fromJobRoles.length > 0) return fromJobRoles
+  }
+
+  if (hasSpecsArray) {
+    if (a.specializations!.length === 0) {
+      return []
+    }
+    const fromSpecs = normalizeOperationalRoles(a.specializations)
+    if (fromSpecs.length > 0) return fromSpecs
+  }
+
+  return []
+}
+
+function saveLocalAccountsBackup(accounts: UserAccount[]): void {
+  if (typeof window === 'undefined') return
+  try {
+    localStorage.setItem(LOCAL_ACCOUNTS_STORAGE_KEY, JSON.stringify(accounts))
+  } catch (e) {}
+}
+
+function unwrapEmployeeRow(row: any): UserAccount[] {
+  if (!row || typeof row !== 'object') return []
+  if (row.id === 'main' && !Array.isArray(row.data)) return []
+
+  let current = row
+  let guard = 0
+  while (
+    current &&
+    typeof current === 'object' &&
+    !Array.isArray(current) &&
+    current.data !== undefined &&
+    current.data !== null &&
+    guard < 5
+  ) {
+    if (Array.isArray(current.data)) {
+      return current.data.flatMap((item: any) => unwrapEmployeeRow(item))
+    }
+    if (typeof current.data === 'object') {
+      current = { id: current.id, ...current.data }
+      guard++
+    } else {
+      break
+    }
+  }
+
+  if (Array.isArray(current)) {
+    return current.flatMap((item: any) => unwrapEmployeeRow(item))
+  }
+  if (current && typeof current === 'object' && (current.id || current.email || current.employee_id)) {
+    return [current as UserAccount]
+  }
+  return []
+}
+
 function broadcastEmployeeSyncEvent() {
   if (typeof window !== 'undefined') {
     try {
       window.dispatchEvent(new CustomEvent('workOrdersUpdated'))
       window.dispatchEvent(new CustomEvent('trufocus_cloud_synced'))
       window.dispatchEvent(new CustomEvent('trufocus_employee_updated'))
+      window.dispatchEvent(new CustomEvent('trufocus_employee_work_roles_updated'))
     } catch (e) {
       console.error('Error broadcasting employee sync event:', e)
     }
@@ -201,6 +310,7 @@ export async function fetchAllEmployeesFromCloud(): Promise<UserAccount[]> {
   const candidateTables = ['user_accounts', 'team_members'] as const
   let selectedTable: typeof candidateTables[number] | null = null
   let rows: any[] = []
+  const cloudFoundIds = new Set<string>()
 
   for (const table of candidateTables) {
     try {
@@ -221,6 +331,11 @@ export async function fetchAllEmployeesFromCloud(): Promise<UserAccount[]> {
 
       selectedTable = table
       rows = data
+      for (const r of data) {
+        for (const unwrapped of unwrapEmployeeRow(r)) {
+          if (unwrapped.id) cloudFoundIds.add(unwrapped.id)
+        }
+      }
       break
     } catch (e) {
       esError('FETCH', { component: 'EmployeeService', service: 'fetchAllEmployeesFromCloud', table, error: e })
@@ -229,7 +344,7 @@ export async function fetchAllEmployeesFromCloud(): Promise<UserAccount[]> {
 
   // Also check localStorage for local employee backups
   if (typeof window !== 'undefined') {
-    const keys = ['trufocus_crm_user_accounts_v1', 'trufocus_crm_employees_v1', 'trufocus_crm_team_v1']
+    const keys = [LOCAL_ACCOUNTS_STORAGE_KEY, 'trufocus_crm_employees_v1', 'trufocus_crm_team_v1']
     for (const k of keys) {
       try {
         const raw = localStorage.getItem(k)
@@ -237,7 +352,7 @@ export async function fetchAllEmployeesFromCloud(): Promise<UserAccount[]> {
           const parsed = JSON.parse(raw)
           if (Array.isArray(parsed)) {
             rows.push(...parsed)
-          } else if (typeof parsed === 'object') {
+          } else if (typeof parsed === 'object' && parsed !== null) {
             rows.push(...Object.values(parsed))
           }
         }
@@ -245,98 +360,26 @@ export async function fetchAllEmployeesFromCloud(): Promise<UserAccount[]> {
     }
   }
 
-  if (rows.length === 0) {
-    esLog('FETCH', {
-      component: 'EmployeeService',
-      service: 'fetchAllEmployeesFromCloud',
-      table: selectedTable || 'user_accounts',
-      resultCount: 0,
-      note: 'No employee rows returned from cloud database; returning canonical default accounts fallback',
-    })
-    EMPLOYEES_CACHE = [
-      MASTER_OWNER_ACCOUNT,
-      {
-        id: 'acc_murali_1005',
-        employee_id: 'EMP-1005',
-        employee_name: 'Murali',
-        department: 'Videography',
-        username: 'murali',
-        email: 'murali@gmail.com',
-        mobile: '9110243737',
-        password_hash: 'murali123',
-        plain_temp_password: 'murali123',
-        role_id: 'photographer',
-        role_name: 'Photographer',
-        workspace_role: 'photographer',
-        employment_type: 'freelancer',
-        specializations: ['Candid Videographer'],
-        tenant_id: 'studio_main',
-        system_role: 'staff',
-        team_type: 'freelancer',
-        job_roles: ['Candid Videographer'],
-        module_access: getDefaultModuleAccessForWorkspaceRole('photographer'),
-        account_status: 'active',
-        login_enabled: true,
-        last_login_at: new Date().toISOString(),
-        failed_attempts: 0,
-        locked_until: null,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      },
-      {
-        id: 'acc_yesu_1006',
-        employee_id: 'EMP-1006',
-        employee_name: 'Yesu',
-        department: 'Post Production',
-        username: 'yesu',
-        email: 'yesuraj@gmail.com',
-        mobile: '9686697741',
-        password_hash: 'yesu123',
-        plain_temp_password: 'yesu123',
-        role_id: 'photographer',
-        role_name: 'Photographer',
-        workspace_role: 'photographer',
-        employment_type: 'in_house',
-        specializations: ['Video Editor'],
-        tenant_id: 'studio_main',
-        system_role: 'staff',
-        team_type: 'in_house',
-        job_roles: ['Video Editor'],
-        module_access: getDefaultModuleAccessForWorkspaceRole('video_editor'),
-        account_status: 'active',
-        login_enabled: true,
-        last_login_at: new Date().toISOString(),
-        failed_attempts: 0,
-        locked_until: null,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      },
-    ]
-    return EMPLOYEES_CACHE
-  }
-
   const rawParsedAccounts: UserAccount[] = []
   for (const row of rows) {
-    if (row.id === 'main') {
-      // Ignore legacy aggregate row to prevent duplication
-      continue
-    }
-    if (Array.isArray(row.data)) {
-      rawParsedAccounts.push(...row.data)
-    } else if (row.data && typeof row.data === 'object' && (row.data as any).id) {
-      rawParsedAccounts.push(row.data as UserAccount)
-    } else if (row.id && row.email) {
-      rawParsedAccounts.push(row as unknown as UserAccount)
-    }
+    rawParsedAccounts.push(...unwrapEmployeeRow(row))
   }
 
-  // Deduplicate by employee ID/email/id to ensure exact 1:1 mapping
+  // Deduplicate by employee ID/email/id, keeping the record with the latest updated_at timestamp
   const uniqueMap = new Map<string, UserAccount>()
   for (const account of rawParsedAccounts) {
     if (!account) continue
     const primaryKey = account.id || account.email || account.employee_id
-    if (primaryKey && !uniqueMap.has(primaryKey)) {
+    if (!primaryKey) continue
+    const existing = uniqueMap.get(primaryKey)
+    if (!existing) {
       uniqueMap.set(primaryKey, account)
+    } else {
+      const existingTime = new Date(existing.updated_at || existing.created_at || 0).getTime()
+      const candidateTime = new Date(account.updated_at || account.created_at || 0).getTime()
+      if (candidateTime >= existingTime) {
+        uniqueMap.set(primaryKey, account)
+      }
     }
   }
   const parsedAccounts = Array.from(uniqueMap.values())
@@ -366,11 +409,11 @@ export async function fetchAllEmployeesFromCloud(): Promise<UserAccount[]> {
       module_access: getDefaultModuleAccessForWorkspaceRole('photographer'),
       account_status: 'active',
       login_enabled: true,
-      last_login_at: new Date().toISOString(),
+      last_login_at: '2026-01-01T00:00:00.000Z',
       failed_attempts: 0,
       locked_until: null,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
+      created_at: '2026-01-01T00:00:00.000Z',
+      updated_at: '2026-01-01T00:00:00.000Z',
     },
     {
       id: 'acc_yesu_1006',
@@ -394,11 +437,11 @@ export async function fetchAllEmployeesFromCloud(): Promise<UserAccount[]> {
       module_access: getDefaultModuleAccessForWorkspaceRole('video_editor'),
       account_status: 'active',
       login_enabled: true,
-      last_login_at: new Date().toISOString(),
+      last_login_at: '2026-01-01T00:00:00.000Z',
       failed_attempts: 0,
       locked_until: null,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
+      created_at: '2026-01-01T00:00:00.000Z',
+      updated_at: '2026-01-01T00:00:00.000Z',
     },
   ]
 
@@ -433,24 +476,33 @@ export async function fetchAllEmployeesFromCloud(): Promise<UserAccount[]> {
       (a.role_id as any) ||
       (a.system_role === 'admin' ? 'administrator' : a.system_role === 'manager' ? 'manager' : 'photographer')
     const empType: EmploymentType = a.employment_type || (a.team_type as any) || 'in_house'
-    const specs = a.specializations || a.job_roles || ['General Staff']
+    const opRoles = extractOperationalRolesFromAccount(a)
 
     return {
       ...a,
       workspace_role: wsRole,
       employment_type: empType,
-      specializations: specs,
+      specializations: opRoles,
       tenant_id: a.tenant_id || 'studio_main',
       team_type: empType,
       system_role:
         a.system_role ||
         (wsRole === 'owner' || wsRole === 'administrator' ? 'admin' : wsRole === 'manager' ? 'manager' : 'staff'),
-      job_roles: specs,
+      job_roles: opRoles,
       module_access: a.module_access || getDefaultModuleAccessForWorkspaceRole(wsRole),
     }
   })
 
   EMPLOYEES_CACHE = sanitized
+  saveLocalAccountsBackup(sanitized)
+
+  // Ensure canonical accounts exist in cloud DB so all browsers share the same single source of truth
+  for (const acc of sanitized) {
+    if (acc.id && !cloudFoundIds.has(acc.id)) {
+      pushEmployeeToCloudDB(acc.id, acc).catch(() => {})
+    }
+  }
+
   esLog('FETCH', {
     component: 'EmployeeService',
     service: 'fetchAllEmployeesFromCloud',
@@ -461,29 +513,37 @@ export async function fetchAllEmployeesFromCloud(): Promise<UserAccount[]> {
 }
 
 export function getCachedUserAccounts(): UserAccount[] {
+  if (EMPLOYEES_CACHE.length === 0 && typeof window !== 'undefined') {
+    try {
+      const raw = localStorage.getItem(LOCAL_ACCOUNTS_STORAGE_KEY)
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          EMPLOYEES_CACHE = parsed
+        }
+      }
+    } catch (e) {}
+  }
   return EMPLOYEES_CACHE
 }
 
 // ─── MASTER WRITE SERVICES (Upserts Directly to Supabase DB) ───────────────────
 
 export async function pushEmployeeToCloudDB(id: string, record: any): Promise<boolean> {
-  console.log('[CREATE_FLOW] Supabase insert', { id, record })
   if (id === 'main') {
-    // Ignore legacy aggregate row calls
     return true
   }
   esLog('CREATE', { component: 'EmployeeService', service: 'pushEmployeeToCloudDB', tables: ['user_accounts', 'team_members'], id, query: 'upsert' })
   try {
-    const { error: err1 } = await supabase.from('user_accounts').upsert({
+    const cleanRecord = {
+      ...record,
       id,
-      data: record,
-      updated_at: new Date().toISOString(),
-    })
-    const { error: err2 } = await supabase.from('team_members').upsert({
-      id,
-      data: record,
-      updated_at: new Date().toISOString(),
-    })
+      updated_at: record?.updated_at || new Date().toISOString(),
+    }
+    delete (cleanRecord as any).data
+
+    const { error: err1 } = await supabase.from('user_accounts').upsert(cleanRecord)
+    const { error: err2 } = await supabase.from('team_members').upsert(cleanRecord)
     if (err1 || err2) {
       esError('CREATE', { component: 'EmployeeService', service: 'pushEmployeeToCloudDB', id, error: err1?.message || err2?.message })
     } else {
@@ -548,7 +608,7 @@ export async function createEmployeeInCloud(
     const rawWsRole = (data.workspace_role || data.role_id || 'photographer').toString().toLowerCase()
     const wsRole: WorkspaceRole = (rawWsRole === 'staff' || rawWsRole === 'general_staff') ? 'photographer' : (rawWsRole as WorkspaceRole)
     const empType = data.employment_type || (data.team_type as any) || 'in_house'
-    const specs = data.specializations || data.job_roles || ['General Staff']
+    const opRoles = extractOperationalRolesFromAccount(data)
     const providedPassword = (options?.authPassword ?? data.password_hash ?? '').trim()
     const loginRequired = options?.loginRequired ?? data.login_enabled ?? providedPassword.length > 0
 
@@ -607,12 +667,12 @@ export async function createEmployeeInCloud(
     role_name: roleObj?.role_name || wsRole.replace('_', ' ').toUpperCase(),
     workspace_role: wsRole,
     employment_type: empType,
-    specializations: specs,
+    specializations: opRoles,
     tenant_id: data.tenant_id || 'studio_main',
     system_role:
       wsRole === 'owner' || wsRole === 'administrator' ? 'admin' : wsRole === 'manager' ? 'manager' : 'staff',
     team_type: empType,
-    job_roles: specs,
+    job_roles: opRoles,
     module_access: data.module_access || getDefaultModuleAccessForWorkspaceRole(wsRole),
     auth_user_id: authUserId,
     password_hash: providedPassword,
@@ -626,8 +686,9 @@ export async function createEmployeeInCloud(
   }
 
   const updatedAccounts = [newAccount, ...existingAccounts]
-  // Update in-memory cache immediately for UI responsiveness
+  // Update in-memory cache and local backup immediately for UI responsiveness
   EMPLOYEES_CACHE = updatedAccounts
+  saveLocalAccountsBackup(updatedAccounts)
   esLog('CREATE', { component: 'EmployeeService', service: 'createEmployeeInCloud', newId, resultCount: updatedAccounts.length })
 
   // Push single individual record to Supabase DB
@@ -649,6 +710,7 @@ export function createUserAccount(
   data: Omit<UserAccount, 'id' | 'last_login_at' | 'failed_attempts' | 'locked_until' | 'created_at' | 'updated_at'>,
   createdBy = 'Administrator'
 ): UserAccount {
+  const opRoles = extractOperationalRolesFromAccount(data)
   const newAccount: UserAccount = {
     ...data,
     id: 'acc_' + Date.now(),
@@ -656,11 +718,11 @@ export function createUserAccount(
     role_name: data.workspace_role.replace('_', ' ').toUpperCase(),
     workspace_role: data.workspace_role,
     employment_type: data.employment_type,
-    specializations: data.specializations,
+    specializations: opRoles,
     tenant_id: data.tenant_id || 'studio_main',
     system_role: data.workspace_role === 'owner' || data.workspace_role === 'administrator' ? 'admin' : data.workspace_role === 'manager' ? 'manager' : 'staff',
     team_type: data.employment_type,
-    job_roles: data.specializations,
+    job_roles: opRoles,
     module_access: data.module_access || getDefaultModuleAccessForWorkspaceRole(data.workspace_role),
     last_login_at: null,
     failed_attempts: 0,
@@ -680,43 +742,56 @@ export async function updateEmployeeInCloud(
 ): Promise<UserAccount | null> {
   esLog('UPDATE', { component: 'EmployeeService', service: 'updateEmployeeInCloud', table: 'user_accounts', query: `fetchAllEmployeesFromCloud -> find id=${userId}`, userId })
   const accounts = await fetchAllEmployeesFromCloud()
-  const index = accounts.findIndex((a) => a.id === userId)
+  const index = accounts.findIndex((a) => a.id === userId || a.employee_id === userId)
   if (index === -1) return null
 
-  const candidateRole = (updates.workspace_role || updates.role_id || accounts[index].workspace_role || accounts[index].role_id) as string
+  const currentAcc = accounts[index]
+  const candidateRole = (updates.workspace_role || updates.role_id || currentAcc.workspace_role || currentAcc.role_id) as string
   if (!isValidWorkspaceRole(candidateRole)) {
     throw new Error(`EMPLOYEE_INVALID_WORKSPACE_ROLE:${candidateRole}`)
   }
 
-  const nextEmail = (updates.email || accounts[index].email || '').trim().toLowerCase()
-  const nextMobile = (updates.mobile || accounts[index].mobile || '').replace(/\D/g, '')
+  const nextEmail = (updates.email || currentAcc.email || '').trim().toLowerCase()
+  const nextMobile = (updates.mobile || currentAcc.mobile || '').replace(/\D/g, '')
   if (
     nextEmail &&
-    accounts.some((a) => a.id !== userId && (a.email || '').trim().toLowerCase() === nextEmail)
+    accounts.some((a) => a.id !== currentAcc.id && (a.email || '').trim().toLowerCase() === nextEmail)
   ) {
     throw new Error(`EMPLOYEE_DUPLICATE_EMAIL:${nextEmail}`)
   }
   if (
     nextMobile &&
-    accounts.some((a) => a.id !== userId && (a.mobile || '').replace(/\D/g, '') === nextMobile)
+    accounts.some((a) => a.id !== currentAcc.id && (a.mobile || '').replace(/\D/g, '') === nextMobile)
   ) {
-    throw new Error(`EMPLOYEE_DUPLICATE_MOBILE:${updates.mobile || accounts[index].mobile}`)
+    throw new Error(`EMPLOYEE_DUPLICATE_MOBILE:${updates.mobile || currentAcc.mobile}`)
+  }
+
+  const normalizedUpdates: Partial<UserAccount> = { ...updates }
+  if (updates.job_roles !== undefined) {
+    const cleanRoles = normalizeOperationalRoles(updates.job_roles)
+    normalizedUpdates.job_roles = cleanRoles
+    normalizedUpdates.specializations = cleanRoles
+  } else if (updates.specializations !== undefined) {
+    const cleanRoles = normalizeOperationalRoles(updates.specializations)
+    normalizedUpdates.job_roles = cleanRoles
+    normalizedUpdates.specializations = cleanRoles
   }
 
   const updatedAcc: UserAccount = {
-    ...accounts[index],
-    ...updates,
+    ...currentAcc,
+    ...normalizedUpdates,
     updated_at: new Date().toISOString(),
   }
 
   accounts[index] = updatedAcc
-  // Update in-memory cache
+  // Update in-memory cache and local storage backup immediately
   EMPLOYEES_CACHE = accounts
-  await pushEmployeeToCloudDB(userId, updatedAcc)
+  saveLocalAccountsBackup(accounts)
+  await pushEmployeeToCloudDB(currentAcc.id, updatedAcc)
 
   broadcastEmployeeSyncEvent()
   logLoginAudit('Account Updated', updatedBy, updatedAcc.username, `Updated account details for ${updatedAcc.employee_name}`)
-  esLog('UPDATE', { component: 'EmployeeService', service: 'updateEmployeeInCloud', userId, resultCount: accounts.length })
+  esLog('UPDATE', { component: 'EmployeeService', service: 'updateEmployeeInCloud', userId: currentAcc.id, resultCount: accounts.length })
 
   return updatedAcc
 }
@@ -726,11 +801,33 @@ export function updateUserAccount(
   updates: Partial<UserAccount>,
   updatedBy = 'Administrator'
 ): UserAccount | null {
-  updateEmployeeInCloud(userId, updates, updatedBy).then(() => {})
   const accounts = getCachedUserAccounts()
-  const idx = accounts.findIndex((a) => a.id === userId)
-  if (idx !== -1) return { ...accounts[idx], ...updates } as UserAccount
-  return null
+  const idx = accounts.findIndex((a) => a.id === userId || a.employee_id === userId)
+  const normalizedUpdates: Partial<UserAccount> = { ...updates }
+  if (updates.job_roles !== undefined) {
+    const cleanRoles = normalizeOperationalRoles(updates.job_roles)
+    normalizedUpdates.job_roles = cleanRoles
+    normalizedUpdates.specializations = cleanRoles
+  } else if (updates.specializations !== undefined) {
+    const cleanRoles = normalizeOperationalRoles(updates.specializations)
+    normalizedUpdates.job_roles = cleanRoles
+    normalizedUpdates.specializations = cleanRoles
+  }
+
+  let updatedLocal: UserAccount | null = null
+  if (idx !== -1) {
+    updatedLocal = {
+      ...accounts[idx],
+      ...normalizedUpdates,
+      updated_at: new Date().toISOString(),
+    } as UserAccount
+    accounts[idx] = updatedLocal
+    EMPLOYEES_CACHE = [...accounts]
+    saveLocalAccountsBackup(EMPLOYEES_CACHE)
+  }
+
+  updateEmployeeInCloud(userId, normalizedUpdates, updatedBy).then(() => {})
+  return updatedLocal
 }
 
 export async function deleteEmployeeFromCloud(userId: string, deletedBy = 'Administrator'): Promise<void> {

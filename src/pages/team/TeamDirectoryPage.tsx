@@ -47,6 +47,11 @@ export default function TeamDirectoryPage() {
     try {
       const data = await fetchAllEmployeesFromCloud()
       setEmployees(data)
+      setSelectedViewMember((prev) => {
+        if (!prev) return null
+        const match = data.find((e) => e.id === prev.id || e.employee_id === prev.employee_id)
+        return match ? getTeamMemberFromAccount(match) : prev
+      })
     } catch (e) {
       console.error('[TeamDirectoryPage] Error loading team data:', e)
     }
@@ -57,7 +62,11 @@ export default function TeamDirectoryPage() {
 
     const handleSync = () => loadData()
     window.addEventListener('trufocus_employee_updated', handleSync)
-    return () => window.removeEventListener('trufocus_employee_updated', handleSync)
+    window.addEventListener('trufocus_employee_work_roles_updated', handleSync)
+    return () => {
+      window.removeEventListener('trufocus_employee_updated', handleSync)
+      window.removeEventListener('trufocus_employee_work_roles_updated', handleSync)
+    }
   }, [])
 
   // KPI Metrics Calculation

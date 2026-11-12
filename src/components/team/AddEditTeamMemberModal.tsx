@@ -12,7 +12,7 @@ import {
   DEPARTMENTS,
 } from '@/types/team'
 import { JobRolesMultiSelect } from './JobRolesMultiSelect'
-import { saveTeamMember } from '@/services/teamStore'
+import { saveTeamMemberAsync } from '@/services/teamStore'
 import { loadSettingsFromStorage } from '@/services/settingsStore'
 import { toast } from 'react-hot-toast'
 
@@ -54,7 +54,7 @@ export function AddEditTeamMemberModal({
 
   if (!isOpen) return null
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!formData.full_name?.trim()) {
       toast.error('Full Name is required.')
@@ -65,7 +65,7 @@ export function AddEditTeamMemberModal({
       return
     }
 
-    saveTeamMember(formData)
+    await saveTeamMemberAsync(formData)
     toast.success(
       memberToEdit
         ? `Updated profile for ${formData.full_name}!`
@@ -189,10 +189,22 @@ export function AddEditTeamMemberModal({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="sm:col-span-2">
-                <label className="block text-gray-700 font-bold mb-1">Job Roles (Select Multiple) *</label>
+                <label className="block text-gray-700 font-bold mb-1">Assigned Work Roles (Select Multiple)</label>
                 <JobRolesMultiSelect
-                  selectedRoles={formData.job_roles || (formData.job_role ? [formData.job_role] : [])}
-                  onChange={(roles) => setFormData({ ...formData, job_roles: roles })}
+                  selectedRoles={
+                    Array.isArray(formData.job_roles)
+                      ? formData.job_roles
+                      : formData.job_role
+                      ? [formData.job_role]
+                      : []
+                  }
+                  onChange={(roles) =>
+                    setFormData({
+                      ...formData,
+                      job_roles: roles,
+                      job_role: (roles[0] || '') as any,
+                    })
+                  }
                 />
               </div>
 

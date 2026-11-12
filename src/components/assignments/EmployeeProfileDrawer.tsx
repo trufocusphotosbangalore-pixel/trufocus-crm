@@ -21,9 +21,12 @@ export function EmployeeProfileDrawer({
   const email = employee.email || employee.email_address || ''
   const roleName = employee.workspace_role || employee.role_name || 'Staff'
 
-  const roles = employee.job_roles && employee.job_roles.length > 0
-    ? employee.job_roles.join(', ')
-    : employee.job_role || roleName
+  const roles =
+    employee.job_roles && employee.job_roles.length > 0
+      ? employee.job_roles.join(', ')
+      : employee.specializations && employee.specializations.length > 0
+      ? employee.specializations.join(', ')
+      : 'No work roles assigned'
 
   return (
     <div className="fixed inset-0 z-[120] overflow-hidden bg-black/60 backdrop-blur-xs animate-in fade-in duration-200 flex justify-end">

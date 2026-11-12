@@ -1,6 +1,42 @@
 import React, { useState, useRef, useEffect } from 'react'
 import { Search, X, Check, ChevronDown } from 'lucide-react'
 import { getJobRolesByCategory, type JobRoleCategory } from '@/services/jobRolesStore'
+import { loadAllRoleConfigs } from '@/services/permissionService'
+
+function buildMergedCategorizedRoles() {
+  const grouped = getJobRolesByCategory()
+  const existingLower = new Set<string>()
+  Object.values(grouped).forEach((list) => {
+    list.forEach((r) => existingLower.add(r.role_name.toLowerCase()))
+  })
+
+  const canonical = loadAllRoleConfigs()
+  canonical.forEach((cfg) => {
+    if (!existingLower.has(cfg.role_name.toLowerCase())) {
+      existingLower.add(cfg.role_name.toLowerCase())
+      const cat: JobRoleCategory =
+        cfg.production_stage === 'post_production'
+          ? 'Editing'
+          : cfg.production_stage === 'on_production'
+          ? cfg.role_name.toLowerCase().includes('video') || cfg.role_name.toLowerCase().includes('cinema') || cfg.role_name.toLowerCase().includes('drone')
+            ? 'Videography'
+            : 'Photography'
+          : 'Production'
+      grouped[cat] = [
+        ...(grouped[cat] || []),
+        {
+          id: cfg.role_id,
+          role_name: cfg.role_name,
+          category: cat,
+          is_active: true,
+          created_at: '',
+          updated_at: '',
+        },
+      ]
+    }
+  })
+  return grouped
+}
 
 interface JobRolesMultiSelectProps {
   selectedRoles: string[]
@@ -13,11 +49,11 @@ export function JobRolesMultiSelect({
 }: JobRolesMultiSelectProps) {
   const [isOpen, setIsOpen] = useState(false)
   const [search, setSearch] = useState('')
-  const [categorizedRoles, setCategorizedRoles] = useState(() => getJobRolesByCategory())
+  const [categorizedRoles, setCategorizedRoles] = useState(() => buildMergedCategorizedRoles())
   const containerRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    const handleUpdate = () => setCategorizedRoles(getJobRolesByCategory())
+    const handleUpdate = () => setCategorizedRoles(buildMergedCategorizedRoles())
     window.addEventListener('trufocus_job_roles_updated', handleUpdate)
     return () => window.removeEventListener('trufocus_job_roles_updated', handleUpdate)
   }, [])

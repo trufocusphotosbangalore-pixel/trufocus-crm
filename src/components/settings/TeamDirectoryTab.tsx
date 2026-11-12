@@ -386,8 +386,8 @@ export function TeamDirectoryTab() {
         employment_type: editForm.employmentType,
         team_type: editForm.employmentType,
         department: editForm.department.trim() || 'Production',
-        specializations: specializations.length > 0 ? specializations : ['General Staff'],
-        job_roles: specializations.length > 0 ? specializations : ['General Staff'],
+        specializations,
+        job_roles: specializations,
         module_access: editForm.moduleAccess as any,
         login_enabled: editForm.loginRequired,
         account_status: editForm.loginRequired ? 'active' : 'inactive',
@@ -892,7 +892,7 @@ function EmployeeDetailsPage({
           <InfoTile icon={<Users size={14} />} label="Employee ID" value={employee.employee_id} />
           <InfoTile icon={<Shield size={14} />} label="System Role" value={prettyRole(employee.system_role)} />
           <InfoTile icon={<Briefcase size={14} />} label="Department" value={employee.department || 'General'} />
-          <InfoTile icon={<ClipboardList size={14} />} label="Specializations" value={(employee.specializations || []).join(', ') || 'General Staff'} />
+          <InfoTile icon={<ClipboardList size={14} />} label="Assigned Work Roles" value={(employee.job_roles || employee.specializations || []).join(', ') || 'No work roles assigned'} />
         </div>
       )}
 

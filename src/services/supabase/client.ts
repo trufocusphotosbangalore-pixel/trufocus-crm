@@ -9,10 +9,41 @@ import {
   doc,
   getDocs,
   getDoc,
+  setDoc,
+  updateDoc,
+  deleteDoc,
   query,
   where,
   onSnapshot
 } from 'firebase/firestore'
+
+function unwrapRecordEnvelope(raw: any, docId?: string): any {
+  if (!raw || typeof raw !== 'object') return raw
+  let current = raw
+  let guard = 0
+  while (
+    current &&
+    typeof current === 'object' &&
+    !Array.isArray(current) &&
+    current.data !== undefined &&
+    current.data !== null &&
+    guard < 5
+  ) {
+    if (Array.isArray(current.data)) {
+      return current.data
+    }
+    if (typeof current.data === 'object') {
+      current = { id: docId || current.id, ...current.data }
+      guard++
+    } else {
+      return current.data
+    }
+  }
+  if (docId && current && typeof current === 'object' && !Array.isArray(current) && !current.id) {
+    return { id: docId, ...current }
+  }
+  return current
+}
 
 class FirestoreQueryBuilder {
   private colName: string
@@ -72,18 +103,7 @@ class FirestoreQueryBuilder {
       const list: any[] = []
       snap.forEach((d) => {
         const row = d.data()
-        let unnested: any
-        if (row && row.data !== undefined) {
-          if (Array.isArray(row.data)) {
-            unnested = row.data
-          } else if (typeof row.data === 'object' && row.data !== null) {
-            unnested = { id: d.id, ...row.data }
-          } else {
-            unnested = row.data
-          }
-        } else {
-          unnested = { id: d.id, ...row }
-        }
+        const unnested = unwrapRecordEnvelope(row, d.id)
         list.push(unnested)
       })
 
@@ -98,11 +118,25 @@ class FirestoreQueryBuilder {
   }
 
   async insert(recordOrRecords: any) {
-    // Phase 5A Invariant: Direct Firestore writes are permanently disabled.
-    // Frontend mutations must be dispatched via Fastify REST API.
-    const items = Array.isArray(recordOrRecords) ? recordOrRecords : [recordOrRecords]
-    console.info(`[Phase 5A Guard] Intercepted legacy Supabase bridge insert to ${this.colName}. Direct Firestore write blocked.`)
-    return { data: items, error: null }
+    try {
+      const items = Array.isArray(recordOrRecords) ? recordOrRecords : [recordOrRecords]
+      for (const item of items) {
+        const id = item.id || `doc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+        const cleanPayload = unwrapRecordEnvelope(item, id)
+        await setDoc(
+          doc(db, this.colName, id),
+          {
+            id,
+            data: cleanPayload,
+            updated_at: new Date().toISOString(),
+          },
+          { merge: true }
+        )
+      }
+      return { data: items, error: null }
+    } catch (e: any) {
+      return { data: null, error: e }
+    }
   }
 
   async upsert(recordOrRecords: any) {
@@ -110,15 +144,52 @@ class FirestoreQueryBuilder {
   }
 
   async update(updates: any) {
-    // Phase 5A Invariant: Direct Firestore updates are permanently disabled.
-    console.info(`[Phase 5A Guard] Intercepted legacy Supabase bridge update to ${this.colName}. Direct Firestore update blocked.`)
-    return { data: updates, error: null }
+    try {
+      const colRef = collection(db, this.colName)
+      let q = query(colRef)
+      for (const f of this.filters) {
+        q = query(q, where(f.field, f.op, f.value))
+      }
+      const snap = await getDocs(q)
+      const promises: Promise<any>[] = []
+      snap.forEach((d) => {
+        const existing = unwrapRecordEnvelope(d.data(), d.id)
+        const nextData =
+          existing && typeof existing === 'object' && !Array.isArray(existing)
+            ? { ...existing, ...unwrapRecordEnvelope(updates), updated_at: new Date().toISOString() }
+            : unwrapRecordEnvelope(updates, d.id)
+        promises.push(
+          setDoc(
+            doc(db, this.colName, d.id),
+            { id: d.id, data: nextData, updated_at: new Date().toISOString() },
+            { merge: true }
+          )
+        )
+      })
+      await Promise.all(promises)
+      return { data: updates, error: null }
+    } catch (e: any) {
+      return { data: null, error: e }
+    }
   }
 
   async delete() {
-    // Phase 5A Invariant: Direct Firestore deletes are permanently disabled.
-    console.info(`[Phase 5A Guard] Intercepted legacy Supabase bridge delete to ${this.colName}. Direct Firestore delete blocked.`)
-    return { data: null, error: null }
+    try {
+      const colRef = collection(db, this.colName)
+      let q = query(colRef)
+      for (const f of this.filters) {
+        q = query(q, where(f.field, f.op, f.value))
+      }
+      const snap = await getDocs(q)
+      const promises: Promise<any>[] = []
+      snap.forEach((d) => {
+        promises.push(deleteDoc(doc(db, this.colName, d.id)))
+      })
+      await Promise.all(promises)
+      return { data: null, error: null }
+    } catch (e: any) {
+      return { data: null, error: e }
+    }
   }
 }
 

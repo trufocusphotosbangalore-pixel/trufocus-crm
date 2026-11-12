@@ -18,6 +18,12 @@ export function TeamMemberProfileDrawer({
   if (!isOpen || !member) return null
 
   const availConfig = AVAILABILITY_COLORS[member.availability] || AVAILABILITY_COLORS.available
+  const assignedRoles = Array.isArray(member.job_roles)
+    ? member.job_roles.filter(Boolean)
+    : member.job_role
+    ? [member.job_role]
+    : []
+  const workspaceRoleLabel = (member as any).workspace_role || 'Photographer'
 
   const handleWhatsApp = () => {
     const cleanNum = member.whatsapp_number || member.mobile_number
@@ -61,16 +67,22 @@ export function TeamMemberProfileDrawer({
                   </span>
                 </div>
                 <div className="flex flex-wrap gap-1 mt-1">
-                  {(member.job_roles && member.job_roles.length > 0 ? member.job_roles : [member.job_role || 'Photographer']).map((role, idx) => (
-                    <span
-                      key={idx}
-                      className="bg-purple-50 text-[#5B3FD9] border border-purple-100 px-2 py-0.5 rounded-md text-[10px] font-bold"
-                    >
-                      {role}
-                    </span>
-                  ))}
+                  {assignedRoles.length === 0 ? (
+                    <span className="text-gray-400 italic text-[11px]">No work roles assigned</span>
+                  ) : (
+                    assignedRoles.map((role, idx) => (
+                      <span
+                        key={idx}
+                        className="bg-purple-50 text-[#5B3FD9] border border-purple-100 px-2 py-0.5 rounded-md text-[10px] font-bold"
+                      >
+                        {role}
+                      </span>
+                    ))
+                  )}
                 </div>
-                <p className="text-xs text-gray-500 font-medium mt-1">Department: <strong>{member.department}</strong></p>
+                <p className="text-xs text-gray-500 font-medium mt-1">
+                  Workspace Role: <strong className="capitalize">{workspaceRoleLabel}</strong> • Department: <strong>{member.department}</strong>
+                </p>
               </div>
             </div>
 
@@ -205,19 +217,21 @@ export function TeamMemberProfileDrawer({
               </div>
             </div>
 
-            {/* Skills Badges */}
-            {member.skills && member.skills.length > 0 && (
-              <div className="space-y-2 pt-2 border-t border-gray-100">
-                <h4 className="font-bold text-gray-900 text-xs uppercase tracking-wider text-gray-400">Skills & Equipment</h4>
+            {/* Assigned Work Roles & Skills Badges */}
+            <div className="space-y-2 pt-2 border-t border-gray-100">
+              <h4 className="font-bold text-gray-900 text-xs uppercase tracking-wider text-gray-400">Assigned Work Roles & Skills</h4>
+              {assignedRoles.length === 0 ? (
+                <p className="text-gray-400 italic text-[11px]">No work roles assigned</p>
+              ) : (
                 <div className="flex flex-wrap gap-1.5">
-                  {member.skills.map((skill, idx) => (
+                  {assignedRoles.map((skill, idx) => (
                     <span key={idx} className="bg-purple-50 text-[#5B3FD9] border border-purple-100 px-2.5 py-1 rounded-lg text-[11px] font-bold">
                       {skill}
                     </span>
                   ))}
                 </div>
-              </div>
-            )}
+              )}
+            </div>
 
             {/* Assigned Work Orders */}
             <div className="space-y-2 pt-2 border-t border-gray-100">

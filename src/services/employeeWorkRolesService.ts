@@ -1,6 +1,11 @@
 import type { RolePermissionConfig } from '@/types/teamAccess'
 import { loadAllRoleConfigs } from './permissionService'
 import { pushEntityToCloud } from './cloudSyncService'
+import {
+  getCachedUserAccounts,
+  extractOperationalRolesFromAccount,
+  updateUserAccount,
+} from './employeeService'
 
 export interface EmployeeWorkRoleRecord {
   id: string
@@ -17,34 +22,50 @@ function broadcastSync() {
   try {
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('trufocus_employee_work_roles_updated'))
+      window.dispatchEvent(new CustomEvent('trufocus_employee_updated'))
     }
   } catch (e) {
     console.error('Error broadcasting work roles sync:', e)
   }
 }
 
-// Seed default initial work roles mapping if empty
+function resolveRoleConfig(token: string, allRoles: RolePermissionConfig[]): RolePermissionConfig | null {
+  const trimmed = (token || '').trim()
+  if (!trimmed) return null
+  const lower = trimmed.toLowerCase()
+  const matched = allRoles.find(
+    (r) => r.role_id.toLowerCase() === lower || r.role_name.toLowerCase() === lower
+  )
+  if (matched) return matched
+
+  const baseRole = allRoles[0]
+  const slug = lower.replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || lower
+  return {
+    ...(baseRole || {}),
+    role_id: slug,
+    role_name: trimmed,
+    production_stage: 'on_production',
+    is_default: false,
+    is_custom: true,
+    description: `Operational work role: ${trimmed}`,
+  } as RolePermissionConfig
+}
+
+// Seed default initial work roles mapping from canonical employee accounts
 function seedInitialWorkRoles(): EmployeeWorkRoleRecord[] {
   const allRoles = loadAllRoleConfigs()
-  const findId = (name: string) => allRoles.find((r) => r.role_name.toLowerCase() === name.toLowerCase() || r.role_id === name)?.role_id || name
+  const findId = (name: string) =>
+    allRoles.find((r) => r.role_name.toLowerCase() === name.toLowerCase() || r.role_id.toLowerCase() === name.toLowerCase())?.role_id || name
 
+  const now = new Date().toISOString()
   return [
     // Admin Owner
-    { id: 'ewr_1', employee_id: 'acc_admin_owner', role_id: findId('Manager'), assigned_by: 'System', assigned_at: new Date().toISOString(), is_active: true },
-    { id: 'ewr_2', employee_id: 'acc_admin_owner', role_id: findId('Creative Director'), assigned_by: 'System', assigned_at: new Date().toISOString(), is_active: true },
-
-    // Lead Photographer
-    { id: 'ewr_3', employee_id: 'acc_photographer_01', role_id: findId('Traditional Photographer'), assigned_by: 'System', assigned_at: new Date().toISOString(), is_active: true },
-    { id: 'ewr_4', employee_id: 'acc_photographer_01', role_id: findId('Candid Photographer'), assigned_by: 'System', assigned_at: new Date().toISOString(), is_active: true },
-    { id: 'ewr_5', employee_id: 'acc_photographer_01', role_id: findId('Photo Editor'), assigned_by: 'System', assigned_at: new Date().toISOString(), is_active: true },
-
-    // Sales Manager
-    { id: 'ewr_6', employee_id: 'acc_sales_manager', role_id: findId('Sales Executive'), assigned_by: 'System', assigned_at: new Date().toISOString(), is_active: true },
-    { id: 'ewr_7', employee_id: 'acc_sales_manager', role_id: findId('Client Coordinator'), assigned_by: 'System', assigned_at: new Date().toISOString(), is_active: true },
-
-    // Video Editor
-    { id: 'ewr_8', employee_id: 'acc_video_editor', role_id: findId('Video Editor'), assigned_by: 'System', assigned_at: new Date().toISOString(), is_active: true },
-    { id: 'ewr_9', employee_id: 'acc_video_editor', role_id: findId('Cinematic Video Editor'), assigned_by: 'System', assigned_at: new Date().toISOString(), is_active: true },
+    { id: 'ewr_1', employee_id: 'acc_admin_owner', role_id: findId('Manager'), assigned_by: 'System', assigned_at: now, is_active: true },
+    { id: 'ewr_2', employee_id: 'acc_admin_owner', role_id: findId('Creative Director'), assigned_by: 'System', assigned_at: now, is_active: true },
+    // Murali (EMP-1005)
+    { id: 'ewr_murali_1', employee_id: 'acc_murali_1005', role_id: findId('Candid Videographer'), assigned_by: 'System', assigned_at: now, is_active: true },
+    // Yesu (EMP-1006)
+    { id: 'ewr_yesu_1', employee_id: 'acc_yesu_1006', role_id: findId('Video Editor'), assigned_by: 'System', assigned_at: now, is_active: true },
   ]
 }
 
@@ -52,7 +73,10 @@ export function loadAllEmployeeWorkRoles(): EmployeeWorkRoleRecord[] {
   if (typeof window === 'undefined') return []
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (raw) return JSON.parse(raw)
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      if (Array.isArray(parsed)) return parsed
+    }
   } catch (e) {
     console.error('Error loading employee work roles:', e)
   }
@@ -73,69 +97,79 @@ export function saveAllEmployeeWorkRoles(records: EmployeeWorkRoleRecord[]): voi
   }
 }
 
-export function getWorkRoleIdsForEmployee(employeeId: string): string[] {
-  const records = loadAllEmployeeWorkRoles()
-  return records
-    .filter((r) => r.employee_id === employeeId && r.is_active !== false)
-    .map((r) => r.role_id)
-}
-
 export function getWorkRolesForEmployee(employeeId: string): RolePermissionConfig[] {
-  const roleIds = getWorkRoleIdsForEmployee(employeeId)
+  if (!employeeId) return []
   const allRoles = loadAllRoleConfigs()
-  return allRoles.filter((r) => roleIds.includes(r.role_id) || roleIds.includes(r.role_name.toLowerCase()))
-}
+  const accounts = getCachedUserAccounts()
+  const emp = accounts.find((a) => a.id === employeeId || a.employee_id === employeeId)
 
-export function assignWorkRoleToEmployee(
-  employeeId: string,
-  roleId: string,
-  assignedBy = 'Admin'
-): void {
-  const records = loadAllEmployeeWorkRoles()
-  const exists = records.some((r) => r.employee_id === employeeId && r.role_id === roleId && r.is_active !== false)
-  if (exists) return
-
-  const newRecord: EmployeeWorkRoleRecord = {
-    id: `ewr_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
-    employee_id: employeeId,
-    role_id: roleId,
-    assigned_by: assignedBy,
-    assigned_at: new Date().toISOString(),
-    is_active: true,
+  if (emp) {
+    const opRoleNames = extractOperationalRolesFromAccount(emp)
+    const resolved: RolePermissionConfig[] = []
+    const seen = new Set<string>()
+    for (const token of opRoleNames) {
+      const cfg = resolveRoleConfig(token, allRoles)
+      if (cfg && !seen.has(cfg.role_id)) {
+        seen.add(cfg.role_id)
+        resolved.push(cfg)
+      }
+    }
+    return resolved
   }
 
-  records.push(newRecord)
-  saveAllEmployeeWorkRoles(records)
+  // Fallback to local work role records if employee cache is not yet hydrated
+  const records = loadAllEmployeeWorkRoles()
+  const activeTokens = records
+    .filter((r) => r.employee_id === employeeId && r.is_active !== false)
+    .map((r) => r.role_id)
+
+  const resolved: RolePermissionConfig[] = []
+  const seen = new Set<string>()
+  for (const token of activeTokens) {
+    const cfg = resolveRoleConfig(token, allRoles)
+    if (cfg && !seen.has(cfg.role_id)) {
+      seen.add(cfg.role_id)
+      resolved.push(cfg)
+    }
+  }
+  return resolved
 }
 
-export function removeWorkRoleFromEmployee(employeeId: string, roleId: string): void {
-  const records = loadAllEmployeeWorkRoles()
-  const filtered = records.filter((r) => !(r.employee_id === employeeId && r.role_id === roleId))
-  saveAllEmployeeWorkRoles(filtered)
+export function getWorkRoleIdsForEmployee(employeeId: string): string[] {
+  return getWorkRolesForEmployee(employeeId).map((r) => r.role_id)
 }
 
 export function syncEmployeeWorkRoles(
   employeeId: string,
-  targetRoleIds: string[],
+  targetRoleIdsOrNames: string[],
   assignedBy = 'Admin'
 ): { addedCount: number; removedCount: number } {
+  const allRoles = loadAllRoleConfigs()
+  const resolvedConfigs: RolePermissionConfig[] = []
+  const seenIds = new Set<string>()
+
+  for (const token of targetRoleIdsOrNames || []) {
+    const cfg = resolveRoleConfig(token, allRoles)
+    if (cfg && !seenIds.has(cfg.role_id)) {
+      seenIds.add(cfg.role_id)
+      resolvedConfigs.push(cfg)
+    }
+  }
+
+  const targetRoleIds = resolvedConfigs.map((r) => r.role_id)
+  const targetRoleNames = resolvedConfigs.map((r) => r.role_name)
+
   const records = loadAllEmployeeWorkRoles()
   const existingRecords = records.filter((r) => r.employee_id === employeeId && r.is_active !== false)
   const existingRoleIds = new Set(existingRecords.map((r) => r.role_id))
   const targetSet = new Set(targetRoleIds)
 
-  // Roles to add
   const toAdd = targetRoleIds.filter((id) => !existingRoleIds.has(id))
-
-  // Records to keep from other employees
   const otherEmployeesRecords = records.filter((r) => r.employee_id !== employeeId)
-
-  // Records to keep for this employee (only those still in targetSet)
   const keptEmployeeRecords = existingRecords.filter((r) => targetSet.has(r.role_id))
 
-  // New records to insert
   const newRecords: EmployeeWorkRoleRecord[] = toAdd.map((roleId) => ({
-    id: `ewr_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+    id: `ewr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     employee_id: employeeId,
     role_id: roleId,
     assigned_by: assignedBy,
@@ -146,8 +180,37 @@ export function syncEmployeeWorkRoles(
   const finalRecords = [...otherEmployeesRecords, ...keptEmployeeRecords, ...newRecords]
   saveAllEmployeeWorkRoles(finalRecords)
 
+  // Synchronize operational roles directly to the authoritative employee record in Supabase/Cloud DB
+  // without modifying workspace_role, role_id, system_role, or module_access permissions.
+  updateUserAccount(
+    employeeId,
+    {
+      job_roles: targetRoleNames,
+      specializations: targetRoleNames,
+    },
+    assignedBy
+  )
+
   const removedCount = existingRecords.length - keptEmployeeRecords.length
   return { addedCount: toAdd.length, removedCount }
+}
+
+export function assignWorkRoleToEmployee(
+  employeeId: string,
+  roleId: string,
+  assignedBy = 'Admin'
+): void {
+  const currentIds = getWorkRoleIdsForEmployee(employeeId)
+  if (currentIds.includes(roleId)) return
+  syncEmployeeWorkRoles(employeeId, [...currentIds, roleId], assignedBy)
+}
+
+export function removeWorkRoleFromEmployee(employeeId: string, roleId: string): void {
+  const currentRoles = getWorkRolesForEmployee(employeeId)
+  const remainingIds = currentRoles
+    .filter((r) => r.role_id !== roleId && r.role_name.toLowerCase() !== roleId.toLowerCase())
+    .map((r) => r.role_id)
+  syncEmployeeWorkRoles(employeeId, remainingIds, 'Admin')
 }
 
 export function setEmployeeWorkRoles(employeeId: string, roleIds: string[], assignedBy = 'Admin'): void {

@@ -1,6 +1,7 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
 import { getCrewSession } from '@/services/crewSessionService'
 import { getWorkRolesForEmployee } from '@/services/employeeWorkRolesService'
+import { fetchAllEmployeesFromCloud } from '@/services/employeeService'
 import { resetStaffPin } from '@/services/crewAuthService'
 import { User, Key, X } from 'lucide-react'
 import { toast } from 'react-hot-toast'
@@ -9,6 +10,18 @@ export default function CrewProfilePage() {
   const [crewUser] = useState(() => getCrewSession())
   const [showPinModal, setShowPinModal] = useState(false)
   const [newPin, setNewPin] = useState('')
+  const [, setSyncTick] = useState(0)
+
+  useEffect(() => {
+    fetchAllEmployeesFromCloud().then(() => setSyncTick((t) => t + 1)).catch(() => {})
+    const onSync = () => setSyncTick((t) => t + 1)
+    window.addEventListener('trufocus_employee_updated', onSync)
+    window.addEventListener('trufocus_employee_work_roles_updated', onSync)
+    return () => {
+      window.removeEventListener('trufocus_employee_updated', onSync)
+      window.removeEventListener('trufocus_employee_work_roles_updated', onSync)
+    }
+  }, [])
 
   if (!crewUser) return null
   const workRoles = getWorkRolesForEmployee(crewUser.id)
@@ -74,13 +87,17 @@ export default function CrewProfilePage() {
 
         <div className="bg-white border border-gray-200 rounded-2xl p-6 shadow-xs space-y-3">
           <h3 className="font-extrabold text-sm text-gray-900 border-b border-gray-100 pb-2">Assigned Work Roles ({workRoles.length})</h3>
-          <div className="flex flex-wrap gap-2 pt-1">
-            {workRoles.map((r) => (
-              <span key={r.role_id} className="px-3 py-1 rounded-full text-xs font-extrabold bg-purple-50 text-[#5B3FD9] border border-purple-200">
-                {r.role_name}
-              </span>
-            ))}
-          </div>
+          {workRoles.length === 0 ? (
+            <p className="text-gray-400 italic text-xs pt-1">No work roles assigned</p>
+          ) : (
+            <div className="flex flex-wrap gap-2 pt-1">
+              {workRoles.map((r) => (
+                <span key={r.role_id} className="px-3 py-1 rounded-full text-xs font-extrabold bg-purple-50 text-[#5B3FD9] border border-purple-200">
+                  {r.role_name}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
