@@ -31,4 +31,6 @@ server/data/
 data/
 scratch/
 supabase/.temp/
+.netlify
+
 
