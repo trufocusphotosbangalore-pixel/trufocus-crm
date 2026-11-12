@@ -62,6 +62,10 @@ let MEMORY_ACCESS_TOKEN: string | null = null
 let MEMORY_TOKEN_EXPIRY: number = 0
 let MEMORY_CURRENT_USER: Profile | null = null
 
+export function setMemoryAccessToken(token: string | null) {
+  MEMORY_ACCESS_TOKEN = token
+}
+
 // ─── Cryptographic Utilities ──────────────────────────────────────────────────
 
 /** Generate a cryptographically secure random token string */
