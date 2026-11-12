@@ -28,11 +28,11 @@ export const AUTH_CONFIG = {
   /** Firestore collection for active sessions */
   SESSIONS_COLLECTION: 'sessions',
   /** Cookie name for refresh token */
-  REFRESH_COOKIE_NAME: 'trufocus_rf_token',
+  REFRESH_COOKIE_NAME: 'trufocus_rf_token_v3',
   /** Storage key for session metadata (NO passwords) */
-  SESSION_VAULT_KEY: 'trufocus_auth_vault_v2',
+  SESSION_VAULT_KEY: 'trufocus_auth_vault_v3',
   /** BroadcastChannel name for multi-tab auth sync */
-  AUTH_CHANNEL_NAME: 'trufocus_auth_channel_v1',
+  AUTH_CHANNEL_NAME: 'trufocus_auth_channel_v2',
 }
 
 export interface SessionRecord {
@@ -225,7 +225,7 @@ export function broadcastAuthEvent(type: 'LOGIN' | 'LOGOUT' | 'REFRESH', payload
   }
   // Also trigger localStorage event for browsers without BroadcastChannel support
   try {
-    localStorage.setItem('trufocus_auth_sync_ping', `${type}_${Date.now()}`)
+    localStorage.setItem('trufocus_auth_sync_ping_v2', `${type}_${Date.now()}`)
   } catch {}
 }
 
@@ -237,12 +237,9 @@ export function onAuthSync(callback: (type: string, payload: any) => void): () =
   }
 
   const handleStorage = (event: StorageEvent) => {
-    if (event.key === 'trufocus_auth_sync_ping' && event.newValue) {
+    if (event.key === 'trufocus_auth_sync_ping_v2' && event.newValue) {
       const type = event.newValue.split('_')[0]
       callback(type, null)
-    }
-    if (event.key === AUTH_CONFIG.SESSION_VAULT_KEY && !event.newValue) {
-      callback('LOGOUT', null)
     }
   }
 
@@ -309,7 +306,7 @@ export async function createSession(profile: Profile): Promise<{
   const createdAt = new Date().toISOString()
   const userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : 'Unknown'
 
-  // 1. Persist session record to Firestore
+  // 1. Persist session record to Firestore (non-blocking)
   try {
     const sessionRef = doc(db, AUTH_CONFIG.SESSIONS_COLLECTION, sessionId)
     const sessionDoc: SessionRecord = {
@@ -323,7 +320,9 @@ export async function createSession(profile: Profile): Promise<{
       revokedAt: null,
       userAgent,
     }
-    await setDoc(sessionRef, sessionDoc)
+    setDoc(sessionRef, sessionDoc).catch((err) => {
+      console.warn('[SessionService] Could not write session to Firestore (running in resilient mode):', err)
+    })
   } catch (err) {
     console.warn('[SessionService] Could not write session to Firestore (running in resilient mode):', err)
   }

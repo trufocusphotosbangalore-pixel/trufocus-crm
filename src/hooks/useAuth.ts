@@ -55,12 +55,15 @@ export function useAuthProvider(): AuthContextValue {
   const [isLoading, setIsLoading] = useState(true)
 
   const isRestoringRef = useRef(false)
+  const hasExplicitlyAuthenticatedRef = useRef(false)
 
   /** Apply profile & session credentials to state */
   const applyAuthenticatedUser = useCallback((profile: Profile, token: string | null) => {
+    hasExplicitlyAuthenticatedRef.current = true
     setUser(profile)
     setAccessToken(token)
     setSessionState('authenticated')
+    setIsLoading(false)
     saveSessionProfile(profile)
 
     const activeRole = profile.role_id || profile.workspace_role || profile.role
@@ -75,9 +78,11 @@ export function useAuthProvider(): AuthContextValue {
 
   /** Clear all authentication credentials from state */
   const applyUnauthenticated = useCallback(() => {
+    hasExplicitlyAuthenticatedRef.current = false
     setUser(null)
     setAccessToken(null)
     setSessionState('unauthenticated')
+    setIsLoading(false)
     clearSavedSessionProfile()
   }, [])
 
@@ -85,13 +90,12 @@ export function useAuthProvider(): AuthContextValue {
   const restoreSession = useCallback(async () => {
     if (isRestoringRef.current) return
     isRestoringRef.current = true
-    setIsLoading(true)
 
     try {
       const result = await sessionService.validateAndRestoreSession()
       if (result.success && result.profile) {
         applyAuthenticatedUser(result.profile, result.accessToken)
-      } else {
+      } else if (!hasExplicitlyAuthenticatedRef.current) {
         applyUnauthenticated()
       }
     } catch (err) {
@@ -100,7 +104,7 @@ export function useAuthProvider(): AuthContextValue {
       const fallback = sessionService.getStoredVault()
       if (fallback?.cachedProfile && new Date(fallback.expiresAt).getTime() > Date.now()) {
         applyAuthenticatedUser(fallback.cachedProfile, null)
-      } else {
+      } else if (!hasExplicitlyAuthenticatedRef.current) {
         applyUnauthenticated()
       }
     } finally {
@@ -146,18 +150,13 @@ export function useAuthProvider(): AuthContextValue {
 
   const signIn = useCallback(
     async (email: string, password: string, customProfile?: Partial<Profile>) => {
-      setIsLoading(true)
-      try {
-        const result = await authService.signIn(email, password, customProfile)
-        if (result.error) throw new Error(result.error)
-        if (!result.data) throw new Error('No user profile returned.')
+      const result = await authService.signIn(email, password, customProfile)
+      if (result.error) throw new Error(result.error)
+      if (!result.data) throw new Error('No user profile returned.')
 
-        // Create persistent session with refresh & access tokens
-        const session = await sessionService.createSession(result.data)
-        applyAuthenticatedUser(session.profile, session.accessToken)
-      } finally {
-        setIsLoading(false)
-      }
+      // Create persistent session with refresh & access tokens
+      const session = await sessionService.createSession(result.data)
+      applyAuthenticatedUser(session.profile, session.accessToken)
     },
     [applyAuthenticatedUser]
   )

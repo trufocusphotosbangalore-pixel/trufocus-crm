@@ -13,9 +13,15 @@ import * as authService from '@/services/authService'
 import { loadBusinessProfile } from '@/services/businessProfileStore'
 
 export default function Login() {
-  const { signIn } = useAuth()
+  const { signIn, isAuthenticated } = useAuth()
   const { success, error: showError } = useToast()
   const navigate = useNavigate()
+
+  useEffect(() => {
+    if (isAuthenticated) {
+      navigate('/dashboard', { replace: true })
+    }
+  }, [isAuthenticated, navigate])
 
   // Dynamic Business Profile & Official Logo Hook
   const [bizProfile, setBizProfile] = useState(() => loadBusinessProfile())

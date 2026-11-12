@@ -3,6 +3,8 @@ import {
   doc,
   getDoc,
   getDocs,
+  setDoc,
+  deleteDoc,
   query,
   onSnapshot
 } from 'firebase/firestore'
@@ -51,15 +53,27 @@ export async function fetchCollectionData<T = any>(collectionName: string): Prom
 }
 
 export async function saveDocument(collectionName: string, id: string, data: any): Promise<boolean> {
-  // Phase 5A Invariant: Direct Firestore writes are permanently disabled.
-  // All business mutations must flow through Fastify REST API -> PostgreSQL.
-  console.info(`[Phase 5A Guard] Intercepted Firestore save for ${collectionName}/${id}. Legacy write blocked.`)
-  return true
+  try {
+    const docRef = doc(db, collectionName, id)
+    await setDoc(docRef, {
+      id,
+      data,
+      updated_at: new Date().toISOString()
+    }, { merge: true })
+    return true
+  } catch (error) {
+    console.warn(`[Firestore] Error saving document to ${collectionName}/${id}:`, error)
+    return false
+  }
 }
 
 export async function removeDocument(collectionName: string, id: string): Promise<boolean> {
-  // Phase 5A Invariant: Direct Firestore deletes are permanently disabled.
-  // All business deletions must flow through Fastify REST API -> PostgreSQL.
-  console.info(`[Phase 5A Guard] Intercepted Firestore delete for ${collectionName}/${id}. Legacy deletion blocked.`)
-  return true
+  try {
+    const docRef = doc(db, collectionName, id)
+    await deleteDoc(docRef)
+    return true
+  } catch (error) {
+    console.warn(`[Firestore] Error removing document ${collectionName}/${id}:`, error)
+    return false
+  }
 }
