@@ -24,7 +24,6 @@ import {
   PanelRightOpen,
   History,
   Settings,
-  Plus,
   X,
 } from 'lucide-react'
 import { InstagramIcon as Instagram } from '@/components/ui/InstagramIcon'
@@ -65,14 +64,13 @@ import {
   retryFailedInstagramMessage,
   addInternalNoteToConversation,
   createEnquiryFromInstagramConversation,
-  receiveIncomingInstagramWebhookDM,
+  fetchServerInstagramStatus,
   syncInstagramAccountNow,
   subscribeToInstagramRealtime,
 } from '@/services/instagramService'
 import type {
   InstagramIntegrationConfig,
   InstagramConversation,
-  InstagramMessage,
   InstagramConversationStatus,
 } from '@/types/instagram'
 
@@ -170,14 +168,6 @@ export default function InstagramInboxPage() {
   const [enqErrorMsg, setEnqErrorMsg] = useState<string | null>(null)
   const [isCreatingEnquiry, setIsCreatingEnquiry] = useState(false)
 
-  // Simulate Incoming DM Modal (for quick live testing inside Inbox)
-  const [showSimulateModal, setShowSimulateModal] = useState(false)
-  const [simHandle, setSimHandle] = useState('divya.krishnan.bride')
-  const [simFullName, setSimFullName] = useState('Divya Krishnan')
-  const [simText, setSimText] = useState(
-    'Hi @trufocus.photos! Saw your portfolio on Instagram. Looking for Wedding + Reception coverage on Jan 24, 2027 at Sheraton Grand Bangalore. My phone is +91 97412 88901.'
-  )
-
   const refreshData = () => {
     setConfig(getInstagramIntegrationConfig())
     const accessible = getAccessibleConversationsForUser(user)
@@ -190,6 +180,9 @@ export default function InstagramInboxPage() {
 
   useEffect(() => {
     refreshData()
+    fetchServerInstagramStatus().then((serverCfg) => {
+      setConfig(serverCfg)
+    })
     const unsub = subscribeToInstagramRealtime(refreshData)
     return () => unsub()
   }, [user?.id, (user as any)?.workspace_role])
@@ -472,53 +465,42 @@ export default function InstagramInboxPage() {
     }
   }
 
-  const handleSimulateIncomingDM = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!simHandle.trim() || !simText.trim()) return
-
-    const res = await receiveIncomingInstagramWebhookDM({
-      instagram_user_id: `1784920${Date.now().toString().slice(-8)}`,
-      participant_username: simHandle.trim(),
-      participant_name: simFullName.trim() || simHandle.trim(),
-      text_content: simText.trim(),
-    })
-
-    refreshData()
-    setSelectedConvId(res.conversation.id)
-    setShowSimulateModal(false)
-    toast.success(`New Instagram DM received from @${res.conversation.participant_username}!`)
-  }
-
   const handleSyncButton = async () => {
     setIsSyncing(true)
     try {
       const res = await syncInstagramAccountNow()
       refreshData()
       if (res.error) toast.error(res.error)
-      else toast.success('Instagram Inbox synchronized with @trufocus.photos')
+      else toast.success(`Synchronized ${res.syncedConversations} genuine conversations from @trufocus.photos`)
     } finally {
       setIsSyncing(false)
     }
   }
 
+  const isGenuinelyConnected = Boolean(
+    config.meta_account_authenticated &&
+      config.connection_status === 'connected' &&
+      config.instagram_business_account_id
+  )
+
   return (
     <div className="h-[calc(100vh-4rem)] flex flex-col bg-white font-sans overflow-hidden">
-      {/* Connection Error Banner if @trufocus.photos is Disconnected or Token Expired */}
-      {config.connection_status !== 'connected' && (
-        <div className="bg-red-50 border-b border-red-200 px-4 py-2.5 flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-2 text-xs text-red-800">
-            <ShieldAlert size={16} className="text-red-600 shrink-0" />
+      {/* Connection Error Banner if @trufocus.photos is Not Authenticated, Disconnected, or Token Expired */}
+      {!isGenuinelyConnected && (
+        <div className="bg-amber-50 border-b border-amber-200 px-4 py-2.5 flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2 text-xs text-amber-900">
+            <ShieldAlert size={16} className="text-amber-600 shrink-0" />
             <span>
-              <strong>Instagram Connection Alert ({config.account_handle}):</strong>{' '}
+              <strong>Meta Authentication Required ({config.account_handle}):</strong>{' '}
               {config.last_error_message ||
-                'Account is currently disconnected. Outgoing messages cannot be delivered until re-authorized.'}
+                'Connect @trufocus.photos via official Meta OAuth or Access Token in Settings to receive and reply to real Instagram DMs.'}
             </span>
           </div>
           <button
             onClick={() => navigate('/settings?tab=instagram_integration')}
-            className="px-3 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold text-xs shrink-0 cursor-pointer"
+            className="px-3 py-1 rounded-lg bg-[#5B3FD9] hover:bg-[#4C32B8] text-white font-bold text-xs shrink-0 cursor-pointer"
           >
-            Manage Integration
+            Connect Meta Account
           </button>
         </div>
       )}
@@ -546,28 +528,21 @@ export default function InstagramInboxPage() {
                   <div className="text-[11px] text-gray-500 font-medium flex items-center gap-1">
                     <span
                       className={`size-1.5 rounded-full ${
-                        config.connection_status === 'connected'
-                          ? 'bg-emerald-500'
-                          : 'bg-red-500'
+                        isGenuinelyConnected ? 'bg-emerald-500' : 'bg-amber-500'
                       }`}
                     />
-                    {config.account_handle}
+                    {isGenuinelyConnected
+                      ? `${config.account_handle} (Meta Verified)`
+                      : `${config.account_handle} (Unauthenticated)`}
                   </div>
                 </div>
               </div>
 
               <div className="flex items-center gap-1">
                 <button
-                  onClick={() => setShowSimulateModal(true)}
-                  title="Simulate Incoming Instagram DM"
-                  className="p-2 rounded-lg text-[#5B3FD9] hover:bg-purple-50 transition-colors cursor-pointer"
-                >
-                  <Plus size={16} />
-                </button>
-                <button
                   onClick={handleSyncButton}
                   disabled={isSyncing}
-                  title="Sync Conversations"
+                  title="Sync Real Conversations from Meta Graph API"
                   className="p-2 rounded-lg text-gray-500 hover:bg-gray-100 transition-colors cursor-pointer"
                 >
                   <RefreshCw size={15} className={isSyncing ? 'animate-spin text-[#5B3FD9]' : ''} />
@@ -640,12 +615,36 @@ export default function InstagramInboxPage() {
           {/* Conversation Cards Scroll List */}
           <div className="flex-1 overflow-y-auto divide-y divide-gray-100">
             {filteredConversations.length === 0 ? (
-              <div className="p-8 text-center space-y-2">
+              <div className="p-8 text-center space-y-2.5">
                 <MessageSquare size={28} className="mx-auto text-gray-300" />
-                <div className="text-xs font-bold text-gray-700">No conversations found</div>
-                <p className="text-[11px] text-gray-400">
-                  Try clearing your search filters or simulate a new incoming Instagram DM.
+                <div className="text-xs font-bold text-gray-700">
+                  {conversations.length === 0
+                    ? 'No real Instagram conversations yet'
+                    : 'No conversations match your filter'}
+                </div>
+                <p className="text-[11px] text-gray-400 leading-relaxed">
+                  {isGenuinelyConnected
+                    ? 'When a customer sends a genuine DM to @trufocus.photos on Instagram, or when you sync with Meta Graph API, conversations will appear here.'
+                    : 'Authenticate @trufocus.photos in Settings → Integrations → Instagram to sync and receive real customer DMs.'}
                 </p>
+                {isGenuinelyConnected ? (
+                  <button
+                    onClick={handleSyncButton}
+                    disabled={isSyncing}
+                    className="mt-1 px-3 py-1.5 rounded-lg bg-purple-50 hover:bg-purple-100 text-[#5B3FD9] font-bold text-[11px] inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RefreshCw size={12} className={isSyncing ? 'animate-spin' : ''} />
+                    Sync from Meta Now
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => navigate('/settings?tab=instagram_integration')}
+                    className="mt-1 px-3 py-1.5 rounded-lg bg-[#5B3FD9] hover:bg-[#4C32B8] text-white font-bold text-[11px] inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Settings size={12} />
+                    Configure Meta Integration
+                  </button>
+                )}
               </div>
             ) : (
               filteredConversations.map((conv) => {
@@ -1605,77 +1604,6 @@ export default function InstagramInboxPage() {
                 >
                   <FilePlus2 size={14} />
                   {isCreatingEnquiry ? 'Creating Enquiry...' : 'Save & Create Enquiry'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Simulate Incoming DM Modal */}
-      {showSimulateModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-gray-200 max-w-md w-full p-6 space-y-4 shadow-xl">
-            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-              <div className="flex items-center gap-2">
-                <Instagram size={18} className="text-[#DD2A7B]" />
-                <h3 className="text-sm font-extrabold text-gray-900">
-                  Simulate New Incoming Instagram DM
-                </h3>
-              </div>
-              <button
-                onClick={() => setShowSimulateModal(false)}
-                className="text-gray-400 hover:text-gray-600 text-xs font-bold cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-
-            <form onSubmit={handleSimulateIncomingDM} className="space-y-3 text-xs">
-              <div>
-                <label className="block font-bold text-gray-700 mb-1">
-                  Customer Instagram Handle
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={simHandle}
-                  onChange={(e) => setSimHandle(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-gray-200"
-                />
-              </div>
-              <div>
-                <label className="block font-bold text-gray-700 mb-1">Customer Name</label>
-                <input
-                  type="text"
-                  value={simFullName}
-                  onChange={(e) => setSimFullName(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-gray-200"
-                />
-              </div>
-              <div>
-                <label className="block font-bold text-gray-700 mb-1">Incoming Message</label>
-                <textarea
-                  rows={3}
-                  required
-                  value={simText}
-                  onChange={(e) => setSimText(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-gray-200"
-                />
-              </div>
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowSimulateModal(false)}
-                  className="px-3.5 py-2 rounded-xl border border-gray-200 text-gray-700 font-bold cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl bg-[#5B3FD9] text-white font-bold cursor-pointer"
-                >
-                  Receive DM Now
                 </button>
               </div>
             </form>

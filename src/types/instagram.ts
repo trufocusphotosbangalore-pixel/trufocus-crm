@@ -52,15 +52,20 @@ export interface InstagramIntegrationConfig {
   facebook_page_id: string | null
   facebook_page_name: string | null
   connection_status: InstagramConnectionStatus
+  meta_account_authenticated?: boolean
   token_type: 'long_lived' | 'short_lived' | 'system_user'
   token_expires_at: string | null
   token_days_remaining: number | null
   messaging_permission_status: InstagramMessagingPermissionStatus
   permissions_granted: string[]
+  webhook_verified?: boolean
+  webhook_verified_at?: string | null
   webhook_subscribed: boolean
   webhook_fields: string[]
   webhook_callback_url: string
   webhook_verify_token: string
+  last_real_incoming_message_at?: string | null
+  last_successful_outgoing_message_at?: string | null
   last_synced_at: string | null
   last_error_code: string | null
   last_error_message: string | null
