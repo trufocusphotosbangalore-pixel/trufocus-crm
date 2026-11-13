@@ -7,6 +7,7 @@
  * - Serverless Firestore 'sessions' collection tracking
  * - HttpOnly-ready Cookie + persistent session vault storage
  * - Multi-tab synchronization via BroadcastChannel
+ * - Reliable intentional logout state preventing stale session restoration
  * - Zero storage of plain passwords or sensitive credentials
  */
 
@@ -33,6 +34,8 @@ export const AUTH_CONFIG = {
   SESSION_VAULT_KEY: 'trufocus_auth_vault_v3',
   /** BroadcastChannel name for multi-tab auth sync */
   AUTH_CHANNEL_NAME: 'trufocus_auth_channel_v2',
+  /** SessionStorage key marking intentional user logout */
+  INTENTIONAL_LOGOUT_KEY: 'trufocus_intentional_logout_v1',
 }
 
 export interface SessionRecord {
@@ -57,13 +60,55 @@ export interface StoredVaultData {
   expiresAt: string
 }
 
-// In-memory access token cache
+// In-memory access token cache & intentional logout flag
 let MEMORY_ACCESS_TOKEN: string | null = null
 let MEMORY_TOKEN_EXPIRY: number = 0
 let MEMORY_CURRENT_USER: Profile | null = null
+let IS_INTENTIONALLY_LOGGED_OUT = false
 
 export function setMemoryAccessToken(token: string | null) {
   MEMORY_ACCESS_TOKEN = token
+}
+
+export function isIntentionallyLoggedOut(): boolean {
+  if (IS_INTENTIONALLY_LOGGED_OUT) return true
+  if (typeof window === 'undefined') return false
+  try {
+    return sessionStorage.getItem(AUTH_CONFIG.INTENTIONAL_LOGOUT_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
+
+export function markIntentionalLogout(): void {
+  IS_INTENTIONALLY_LOGGED_OUT = true
+  if (typeof window === 'undefined') return
+  try {
+    sessionStorage.setItem(AUTH_CONFIG.INTENTIONAL_LOGOUT_KEY, 'true')
+  } catch {}
+}
+
+export function clearIntentionalLogoutFlag(): void {
+  IS_INTENTIONALLY_LOGGED_OUT = false
+  if (typeof window === 'undefined') return
+  try {
+    sessionStorage.removeItem(AUTH_CONFIG.INTENTIONAL_LOGOUT_KEY)
+  } catch {}
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, fallbackValue: T): Promise<T> {
+  return new Promise<T>((resolve) => {
+    const timer = setTimeout(() => resolve(fallbackValue), ms)
+    promise
+      .then((val) => {
+        clearTimeout(timer)
+        resolve(val)
+      })
+      .catch(() => {
+        clearTimeout(timer)
+        resolve(fallbackValue)
+      })
+  })
 }
 
 // ─── Cryptographic Utilities ──────────────────────────────────────────────────
@@ -77,7 +122,6 @@ export function generateSecureToken(byteLength = 32): string {
       .map((b) => b.toString(16).padStart(2, '0'))
       .join('')
   }
-  // Fallback
   return `${Date.now()}_${Math.random().toString(36).slice(2)}_${Math.random().toString(36).slice(2)}`
 }
 
@@ -90,7 +134,6 @@ export async function hashToken(token: string): Promise<string> {
     const hashArray = Array.from(new Uint8Array(hashBuffer))
     return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('')
   }
-  // Fallback simple deterministic hash
   let hash = 0
   for (let i = 0; i < token.length; i++) {
     hash = (hash << 5) - hash + token.charCodeAt(i)
@@ -116,7 +159,6 @@ export function createAccessToken(payload: {
     jti: generateSecureToken(16),
   }
 
-  // Base64URL encode header and payload
   const header = { alg: 'HS256', typ: 'JWT' }
   const encodePart = (obj: any) =>
     btoa(unescape(encodeURIComponent(JSON.stringify(obj))))
@@ -126,7 +168,7 @@ export function createAccessToken(payload: {
 
   const encodedHeader = encodePart(header)
   const encodedPayload = encodePart(claims)
-  const mockSignature = generateSecureToken(16) // Client-side verification token
+  const mockSignature = generateSecureToken(16)
   const token = `${encodedHeader}.${encodedPayload}.${mockSignature}`
 
   return { token, expiresAt: exp }
@@ -167,19 +209,30 @@ function setRefreshCookie(refreshToken: string, maxAgeMs: number) {
 
 function getRefreshCookie(): string | null {
   if (typeof document === 'undefined') return null
-  const match = document.cookie.match(new RegExp('(^| )' + AUTH_CONFIG.REFRESH_COOKIE_NAME + '=([^;]+)'))
+  const match = document.cookie.match(
+    new RegExp('(^| )' + AUTH_CONFIG.REFRESH_COOKIE_NAME + '=([^;]+)')
+  )
   return match ? decodeURIComponent(match[2]) : null
 }
 
 function clearRefreshCookie() {
   if (typeof document === 'undefined') return
-  document.cookie = `${AUTH_CONFIG.REFRESH_COOKIE_NAME}=; Path=/; Max-Age=0; SameSite=Lax`
+  const cookieNames = [
+    AUTH_CONFIG.REFRESH_COOKIE_NAME,
+    'trufocus_rf_token_v2',
+    'trufocus_rf_token_v1',
+  ]
+  for (const name of cookieNames) {
+    document.cookie = `${name}=; Path=/; Max-Age=0; SameSite=Lax`
+    document.cookie = `${name}=; Path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax`
+  }
 }
 
 // ─── Session Vault (Persistent Secure Storage) ─────────────────────────────────
 
 export function getStoredVault(): StoredVaultData | null {
   if (typeof window === 'undefined') return null
+  if (isIntentionallyLoggedOut()) return null
   try {
     const raw = localStorage.getItem(AUTH_CONFIG.SESSION_VAULT_KEY)
     if (!raw) return null
@@ -200,11 +253,35 @@ function setStoredVault(data: StoredVaultData) {
   }
 }
 
-function clearStoredVault() {
+export function clearStoredVault() {
   if (typeof window === 'undefined') return
   try {
-    localStorage.removeItem(AUTH_CONFIG.SESSION_VAULT_KEY)
-    localStorage.removeItem('trufocus_active_crm_session_v1')
+    const keysToRemove = [
+      AUTH_CONFIG.SESSION_VAULT_KEY,
+      'trufocus_auth_vault_v2',
+      'trufocus_auth_vault_v1',
+      'trufocus_active_crm_session_v1',
+      'trufocus_crm_active_test_role_v1',
+      'trufocus_crew_active_session_v1',
+    ]
+    for (const key of keysToRemove) {
+      try {
+        localStorage.removeItem(key)
+      } catch {}
+      try {
+        sessionStorage.removeItem(key)
+      } catch {}
+    }
+
+    // Also clear any lingering Supabase/Firebase auth tokens in localStorage
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i)
+      if (k && (k.startsWith('sb-') || k.startsWith('firebase:authUser:'))) {
+        try {
+          localStorage.removeItem(k)
+        } catch {}
+      }
+    }
   } catch {}
 }
 
@@ -223,7 +300,6 @@ export function broadcastAuthEvent(type: 'LOGIN' | 'LOGOUT' | 'REFRESH', payload
       authBroadcastChannel.postMessage({ type, payload, timestamp: Date.now() })
     } catch {}
   }
-  // Also trigger localStorage event for browsers without BroadcastChannel support
   try {
     localStorage.setItem('trufocus_auth_sync_ping_v2', `${type}_${Date.now()}`)
   } catch {}
@@ -290,15 +366,15 @@ export function deriveDepartment(profile: Profile | null | undefined): string {
 
 /**
  * Creates a persistent production session for an authenticated profile.
- * - Stores hashed refresh token in Firestore 'sessions' collection
- * - Sets secure cookie & session vault
- * - Issues a short-lived access token
  */
 export async function createSession(profile: Profile): Promise<{
   accessToken: string
   sessionId: string
   profile: Profile
 }> {
+  // Clear any intentional logout flag when creating a fresh session
+  clearIntentionalLogoutFlag()
+
   const sessionId = `sess_${Date.now()}_${generateSecureToken(8)}`
   const refreshToken = generateSecureToken(48)
   const tokenHash = await hashToken(refreshToken)
@@ -320,12 +396,8 @@ export async function createSession(profile: Profile): Promise<{
       revokedAt: null,
       userAgent,
     }
-    setDoc(sessionRef, sessionDoc).catch((err) => {
-      console.warn('[SessionService] Could not write session to Firestore (running in resilient mode):', err)
-    })
-  } catch (err) {
-    console.warn('[SessionService] Could not write session to Firestore (running in resilient mode):', err)
-  }
+    setDoc(sessionRef, sessionDoc).catch(() => {})
+  } catch {}
 
   // 2. Set Secure Cookie for refresh token
   setRefreshCookie(refreshToken, AUTH_CONFIG.REFRESH_TOKEN_LIFETIME_MS)
@@ -369,11 +441,7 @@ export async function createSession(profile: Profile): Promise<{
 
 /**
  * Validates and restores the session on application load or browser refresh.
- * - Checks whether a valid session exists
- * - If access token is still valid, restores user immediately
- * - If access token expired, uses refresh token to request a new access token
- * - Verifies session is not revoked in database
- * - Checks account is not disabled (is_active !== false)
+ * Never restores session after an intentional logout, and bounds all cloud checks with a timeout.
  */
 export async function validateAndRestoreSession(): Promise<{
   success: boolean
@@ -381,11 +449,16 @@ export async function validateAndRestoreSession(): Promise<{
   accessToken: string | null
   reason?: string
 }> {
+  // 0. Never restore session after an intentional logout
+  if (isIntentionallyLoggedOut()) {
+    return { success: false, profile: null, accessToken: null, reason: 'INTENTIONAL_LOGOUT' }
+  }
+
   // 1. Check in-memory token first if active
   if (
     MEMORY_CURRENT_USER &&
     MEMORY_ACCESS_TOKEN &&
-    MEMORY_TOKEN_EXPIRY > Date.now() + 30000 // at least 30s remaining
+    MEMORY_TOKEN_EXPIRY > Date.now() + 30000
   ) {
     return {
       success: true,
@@ -410,11 +483,11 @@ export async function validateAndRestoreSession(): Promise<{
     return { success: false, profile: null, accessToken: null, reason: 'SESSION_EXPIRED' }
   }
 
-  // 4. Verify session in Firestore (if online)
+  // 4. Verify session in Firestore with a strict 2000ms timeout so it never hangs
   try {
     const sessionRef = doc(db, AUTH_CONFIG.SESSIONS_COLLECTION, vault.sessionId)
-    const snap = await getDoc(sessionRef)
-    if (snap.exists()) {
+    const snap = await withTimeout(getDoc(sessionRef), 2000, null)
+    if (snap && snap.exists()) {
       const data = snap.data() as SessionRecord
       if (data.revokedAt) {
         await terminateSession()
@@ -426,20 +499,24 @@ export async function validateAndRestoreSession(): Promise<{
         return { success: false, profile: null, accessToken: null, reason: 'INVALID_TOKEN' }
       }
     }
-  } catch (e) {
-    console.warn('[SessionService] Could not reach Firestore session check; using validated vault:', e)
+  } catch {}
+
+  // Re-check if user clicked logout while Firestore check was in flight
+  if (isIntentionallyLoggedOut()) {
+    return { success: false, profile: null, accessToken: null, reason: 'INTENTIONAL_LOGOUT' }
   }
 
-  // 5. Fetch fresh user profile / verify account is active
+  // 5. Fetch fresh user profile with a strict 1500ms timeout
   let profile: Profile = vault.cachedProfile
   try {
-    const cloudProf = await getProfile(vault.userId, vault.userEmail)
+    const cloudProf = await withTimeout(getProfile(vault.userId, vault.userEmail), 1500, null)
     if (cloudProf) {
       profile = { ...vault.cachedProfile, ...cloudProf }
     } else {
-      // Check cached user accounts
       const cachedAccs = getCachedUserAccounts()
-      const matched = cachedAccs.find((a) => a.id === vault.userId || a.email?.toLowerCase() === vault.userEmail.toLowerCase())
+      const matched = cachedAccs.find(
+        (a) => a.id === vault.userId || a.email?.toLowerCase() === vault.userEmail.toLowerCase()
+      )
       if (matched) {
         profile = {
           ...profile,
@@ -452,6 +529,11 @@ export async function validateAndRestoreSession(): Promise<{
       }
     }
   } catch {}
+
+  // Re-check if user clicked logout while profile lookup was in flight
+  if (isIntentionallyLoggedOut()) {
+    return { success: false, profile: null, accessToken: null, reason: 'INTENTIONAL_LOGOUT' }
+  }
 
   // 6. Check if account was disabled by administrator
   if (profile.is_active === false) {
@@ -469,7 +551,7 @@ export async function validateAndRestoreSession(): Promise<{
     sessionId: vault.sessionId,
   })
 
-  // 8. Update in-memory cache and vault
+  // 8. Update in-memory cache
   MEMORY_ACCESS_TOKEN = token
   MEMORY_TOKEN_EXPIRY = accessExp
   MEMORY_CURRENT_USER = profile
@@ -486,32 +568,35 @@ export async function validateAndRestoreSession(): Promise<{
 
 /**
  * Explicitly terminates the current session (Logout).
- * - Marks session revoked in Firestore
- * - Clears cookies and vault
- * - Broadcasts logout to all open tabs
+ * - Synchronously marks intentional logout and clears all cookies, vaults, and in-memory state first
+ * - Broadcasts logout to all open tabs immediately
+ * - Asynchronously marks session revoked in Firestore without blocking UI redirect
  */
 export async function terminateSession(): Promise<void> {
   const vault = getStoredVault()
-  if (vault?.sessionId) {
-    try {
-      const sessionRef = doc(db, AUTH_CONFIG.SESSIONS_COLLECTION, vault.sessionId)
-      await updateDoc(sessionRef, {
-        revokedAt: new Date().toISOString(),
-      })
-    } catch {}
-  }
+  const sessionIdToRevoke = vault?.sessionId || null
 
-  // Clear in-memory
+  // 1. Synchronously mark intentional logout & wipe all in-memory + browser storage immediately
+  markIntentionalLogout()
   MEMORY_ACCESS_TOKEN = null
   MEMORY_TOKEN_EXPIRY = 0
   MEMORY_CURRENT_USER = null
 
-  // Clear cookies and vault
   clearRefreshCookie()
   clearStoredVault()
 
-  // Notify other tabs
+  // 2. Notify other tabs immediately
   broadcastAuthEvent('LOGOUT')
+
+  // 3. Fire-and-forget Firestore revocation in the background so it NEVER blocks or hangs logout
+  if (sessionIdToRevoke) {
+    try {
+      const sessionRef = doc(db, AUTH_CONFIG.SESSIONS_COLLECTION, sessionIdToRevoke)
+      updateDoc(sessionRef, {
+        revokedAt: new Date().toISOString(),
+      }).catch(() => {})
+    } catch {}
+  }
 }
 
 /** Get currently active in-memory access token */

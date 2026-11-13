@@ -22,6 +22,24 @@
   force = true
 
 [[redirects]]
+  from = "/api/instagram/oauth"
+  to = "/.netlify/functions/instagram-oauth"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/instagram/webhook"
+  to = "/.netlify/functions/instagram-webhook"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/instagram/*"
+  to = "/.netlify/functions/instagram-api"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/*"
   to = "/index.html"
   status = 200

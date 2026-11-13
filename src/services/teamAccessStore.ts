@@ -23,7 +23,7 @@ const MEMBER_ROLES_KEY = 'trufocus_crm_member_roles_v1'
 const AUDIT_LOGS_KEY = 'trufocus_crm_permission_audit_logs_v1'
 
 const MODULE_LIST: CrmModuleId[] = [
-  'dashboard', 'enquiries', 'work_orders', 'post_production',
+  'dashboard', 'inbox', 'enquiries', 'work_orders', 'post_production',
   'data', 'team', 'finances', 'client_requests', 'trufocus_ai',
   'reports', 'settings', 'portal_management', 'gallery',
   'documents', 'analytics', 'notifications',
@@ -56,8 +56,11 @@ function createDefaultModulesForRole(production_stage: ProductionStage): Record<
   MODULE_LIST.forEach((m) => {
     if (isManagement) {
       result[m] = createDefaultCrud(true, true, true, true, true, true)
-    } else if (isPreProd && (m === 'enquiries' || m === 'dashboard' || m === 'documents' || m === 'client_requests' || m === 'gallery' || m === 'portal_management')) {
+    } else if (isPreProd && (m === 'inbox' || m === 'enquiries' || m === 'dashboard' || m === 'documents' || m === 'client_requests' || m === 'gallery' || m === 'portal_management')) {
       result[m] = createDefaultCrud(true, true, true, false, true, true)
+    } else if (m === 'inbox') {
+      // Restrict unauthorized on-production and post-production staff from accessing Instagram Inbox by default
+      result[m] = createDefaultCrud(false, false, false, false, false, false)
     } else {
       result[m] = createDefaultCrud(true, false, false, false, false, false)
     }
@@ -177,7 +180,7 @@ export function loadAllRoleConfigs(): RolePermissionConfig[] {
         if (!roles[idx].is_custom) {
           roles[idx].is_default = true
           roles[idx].production_stage = defRole.production_stage
-          if (!roles[idx].modules?.['enquiries']?.create) {
+          if (!roles[idx].modules?.['enquiries']?.create || roles[idx].modules?.['inbox'] === undefined) {
             roles[idx].modules = defRole.modules
             roles[idx].work_order_actions = defRole.work_order_actions
             updated = true

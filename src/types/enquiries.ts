@@ -74,8 +74,11 @@ export interface Enquiry extends BaseEntity {
   deleted_at: string | null
   deleted_by?: string | null
   delete_reason?: string | null
-  // Joined fields
+  // Joined & External Integration fields
   assigned_to_name?: string | null
+  instagram_user_id?: string | null
+  instagram_username?: string | null
+  instagram_conversation_id?: string | null
 }
 
 // ─── Form Types ───────────────────────────────────────────────────────────────
@@ -96,6 +99,9 @@ export interface EnquiryFormData {
   assigned_to: string
   notes: string
   preferred_contact_method: ContactMethod
+  instagram_user_id?: string | null
+  instagram_username?: string | null
+  instagram_conversation_id?: string | null
 }
 
 export interface EnquiryFilters {

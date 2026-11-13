@@ -1,15 +1,19 @@
 import { Navigate, Outlet } from 'react-router-dom'
 import { useAuth } from '@/hooks/useAuth'
+import { isIntentionallyLoggedOut } from '@/services/sessionService'
 
 /**
  * Guards authenticated routes.
- * Shows a loading screen while session is being resolved.
- * Redirects to /login if unauthenticated.
+ * Redirects immediately to /login if unauthenticated or after an intentional logout.
  */
 export function ProtectedRoute() {
-  const { isAuthenticated, isLoading } = useAuth()
+  const { isAuthenticated, isLoading, sessionState } = useAuth()
 
-  if (isLoading) {
+  if (isIntentionallyLoggedOut()) {
+    return <Navigate to="/login" replace />
+  }
+
+  if (isLoading && sessionState === 'restoring') {
     return (
       <div className="min-h-screen bg-white flex flex-col items-center justify-center p-6 font-sans">
         <div className="space-y-4 text-center">
@@ -30,12 +34,16 @@ export function ProtectedRoute() {
 
 /**
  * Guards public-only routes (auth pages).
- * Redirects authenticated users to the dashboard.
+ * Redirects authenticated users to the dashboard; never blocks login page after logout.
  */
 export function PublicRoute() {
-  const { isAuthenticated, isLoading } = useAuth()
+  const { isAuthenticated, isLoading, sessionState } = useAuth()
 
-  if (isLoading) {
+  if (isIntentionallyLoggedOut()) {
+    return <Outlet />
+  }
+
+  if (isLoading && sessionState === 'restoring') {
     return (
       <div className="min-h-screen bg-white flex flex-col items-center justify-center p-6 font-sans">
         <div className="space-y-4 text-center">

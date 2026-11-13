@@ -19,10 +19,12 @@ import {
   ChevronLeft,
   ChevronRight,
 } from 'lucide-react'
+import { InstagramIcon as Instagram } from '@/components/ui/InstagramIcon'
 import { cn } from '@/utils/cn'
 import { Avatar } from '@/components/ui/Avatar'
 import { useAuth } from '@/hooks/useAuth'
 import type { NavItem } from '@/types/common'
+import { getInstagramStatsSummary, subscribeToInstagramRealtime } from '@/services/instagramService'
 
 import { useTeamPermissions } from '@/hooks/useTeamPermissions'
 import type { CrmModuleId } from '@/types/teamAccess'
@@ -31,6 +33,7 @@ import type { CrmModuleId } from '@/types/teamAccess'
 
 const mainNavItems: NavItem[] = [
   { id: 'dashboard', label: 'Dashboard', path: '/dashboard', icon: LayoutDashboard },
+  { id: 'inbox', label: 'Inbox', path: '/inbox', icon: Instagram },
   { id: 'enquiries', label: 'Enquiries', path: '/enquiries', icon: MessageSquare },
   { id: 'projects', label: 'Work Orders', path: '/projects', icon: FolderKanban },
   { id: 'post-production', label: 'Post Production', path: '/post-production', icon: Film },
@@ -50,6 +53,7 @@ const accountNavItems: NavItem[] = [
 
 const navToModuleMap: Record<string, CrmModuleId> = {
   dashboard: 'dashboard',
+  inbox: 'inbox',
   enquiries: 'enquiries',
   projects: 'work_orders',
   'post-production': 'post_production',
@@ -78,14 +82,23 @@ export function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose }: Side
   const navigate = useNavigate()
   const { canAccessModule } = useTeamPermissions()
   const [bizProfile, setBizProfile] = useState(() => loadBusinessProfile())
+  const [unreadIgCount, setUnreadIgCount] = useState(
+    () => getInstagramStatsSummary(user?.id).total_unread_messages
+  )
 
   useEffect(() => {
     const handleSync = () => {
       setBizProfile(loadBusinessProfile())
     }
     window.addEventListener('trufocus_business_profile_updated', handleSync)
-    return () => window.removeEventListener('trufocus_business_profile_updated', handleSync)
-  }, [])
+    const unsubIg = subscribeToInstagramRealtime(() => {
+      setUnreadIgCount(getInstagramStatsSummary(user?.id).total_unread_messages)
+    })
+    return () => {
+      window.removeEventListener('trufocus_business_profile_updated', handleSync)
+      unsubIg()
+    }
+  }, [user?.id])
 
   const wsRole = (user?.workspace_role || user?.role || 'owner').toLowerCase()
 
@@ -103,6 +116,9 @@ export function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose }: Side
       else if (wsRole === 'data_operator') customLabel = '🖥 Data & Drives'
       else if (wsRole === 'client_manager') customLabel = '🤝 Client Portal Tickets'
       return { ...item, label: customLabel }
+    }
+    if (item.id === 'inbox') {
+      return { ...item, badge: unreadIgCount > 0 ? unreadIgCount : undefined }
     }
     return item
   })
@@ -128,7 +144,7 @@ export function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose }: Side
   const handleSignOut = async () => {
     if (onMobileClose) onMobileClose()
     await signOut()
-    navigate('/login')
+    navigate('/login', { replace: true })
   }
 
   return (

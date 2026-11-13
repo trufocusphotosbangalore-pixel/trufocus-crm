@@ -2,6 +2,7 @@ import { auth } from './firebase/client'
 import * as firebaseAuth from './firebase/auth'
 import { fetchAllEmployeesFromCloud } from './employeeService'
 import { onAuthStateChanged } from 'firebase/auth'
+import { onAuthSync, terminateSession, isIntentionallyLoggedOut } from './sessionService'
 
 export async function signIn(
   email: string,
@@ -11,11 +12,16 @@ export async function signIn(
   return firebaseAuth.signIn(email, password, customProfile)
 }
 
-import { onAuthSync, terminateSession } from './sessionService'
-
 export async function signOut() {
   await terminateSession()
-  return firebaseAuth.signOut()
+  // Non-blocking sign-out from Firebase Auth with a fast 800ms timeout guard
+  try {
+    await Promise.race([
+      firebaseAuth.signOut(),
+      new Promise((resolve) => setTimeout(resolve, 800)),
+    ])
+  } catch {}
+  return { data: null, error: null }
 }
 
 export async function resetPasswordForEmail(email: string) {
@@ -27,6 +33,7 @@ export async function updatePassword(newPassword: string) {
 }
 
 export async function getSession() {
+  if (isIntentionallyLoggedOut()) return null
   return firebaseAuth.getSession()
 }
 
@@ -39,13 +46,16 @@ export function onAuthStateChange(callback: (event: string, session: any) => voi
   const unsubSync = onAuthSync((type, payload) => {
     if (type === 'LOGOUT') {
       callback('SIGNED_OUT', null)
-    } else if (type === 'LOGIN') {
+    } else if (type === 'LOGIN' && !isIntentionallyLoggedOut()) {
       callback('SIGNED_IN', payload)
     }
   })
 
-  // Also listen to Firebase auth if connected
+  // Also listen to Firebase auth if connected, ignoring stale events after intentional logout
   const unsubFirebase = onAuthStateChanged(auth, (user) => {
+    if (isIntentionallyLoggedOut()) {
+      return
+    }
     if (user) {
       callback('SIGNED_IN', {
         user: {
@@ -54,6 +64,8 @@ export function onAuthStateChange(callback: (event: string, session: any) => voi
           user_metadata: { full_name: user.displayName },
         },
       })
+    } else {
+      callback('SIGNED_OUT', null)
     }
   })
 

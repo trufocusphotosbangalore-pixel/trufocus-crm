@@ -1,5 +1,6 @@
 export type CrmModuleId =
   | 'dashboard'
+  | 'inbox'
   | 'enquiries'
   | 'work_orders'
   | 'post_production'

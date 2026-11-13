@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import {
   Settings as SettingsIcon, Calendar, Layers, Package,
   CreditCard, FileText, Building2, Users, Plus, Trash2, ShieldCheck, Briefcase, Cpu, Tag, Film as FilmIcon, Camera,
 } from 'lucide-react'
+import { InstagramIcon as Instagram } from '@/components/ui/InstagramIcon'
 import { ServiceCatalogTab } from '@/components/settings/ServiceCatalogTab'
 import { BusinessProfileTab } from '@/components/settings/BusinessProfileTab'
 import { EquipmentManagementTab } from '@/components/settings/EquipmentManagementTab'
+import { InstagramIntegrationTab } from '@/components/settings/InstagramIntegrationTab'
 import { cn } from '@/utils/cn'
 import {
   loadSettingsFromStorage,
@@ -32,6 +35,7 @@ import { AiDeveloperTab } from '@/components/settings/AiDeveloperTab'
 import { WeddingFilmsManagerTab } from '@/components/settings/WeddingFilmsManagerTab'
 
 type TabType =
+  | 'instagram_integration'
   | 'wedding_films'
   | 'business_profile'
   | 'job_roles'
@@ -50,8 +54,22 @@ type TabType =
   | 'staff'
 
 export default function SettingsPage() {
-  const [activeTab, setActiveTab] = useState<TabType>('team_access')
+  const [searchParams] = useSearchParams()
+  const [activeTab, setActiveTab] = useState<TabType>(() => {
+    const tabParam = searchParams.get('tab')
+    if (tabParam === 'instagram_integration' || tabParam === 'instagram') {
+      return 'instagram_integration'
+    }
+    return 'team_access'
+  })
   const [settings, setSettings] = useState<SettingsState>(() => loadSettingsFromStorage())
+
+  useEffect(() => {
+    const tabParam = searchParams.get('tab')
+    if (tabParam === 'instagram_integration' || tabParam === 'instagram') {
+      setActiveTab('instagram_integration')
+    }
+  }, [searchParams])
 
   const saveState = (updated: SettingsState) => {
     setSettings(updated)
@@ -101,6 +119,7 @@ export default function SettingsPage() {
   }
 
   const TABS = [
+    { id: 'instagram_integration', label: 'Integrations → Instagram', icon: Instagram },
     { id: 'wedding_films', label: 'Wedding Films Manager', icon: FilmIcon },
     { id: 'business_profile', label: 'Business Profile & Branding', icon: Building2 },
     { id: 'job_roles', label: 'Job Roles Master', icon: Briefcase },
@@ -163,6 +182,9 @@ export default function SettingsPage() {
 
       {/* Tab Content */}
       <div className="bg-[var(--color-bg-surface)] border border-[var(--color-border-default)] rounded-[var(--radius-xl)] p-5 shadow-xs">
+        {/* -3. INTEGRATIONS -> INSTAGRAM */}
+        {activeTab === 'instagram_integration' && <InstagramIntegrationTab />}
+
         {/* -2. WEDDING FILMS MANAGER */}
         {activeTab === 'wedding_films' && <WeddingFilmsManagerTab />}
 

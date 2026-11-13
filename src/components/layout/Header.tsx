@@ -12,6 +12,7 @@ import { ActiveRoleSwitcher } from '@/components/common/ActiveRoleSwitcher'
 
 const routeTitles: Record<string, string> = {
   '/dashboard': 'Dashboard',
+  '/inbox': 'Instagram DM Inbox',
   '/enquiries': 'Enquiries',
   '/projects': 'Work Orders',
   '/post-production': 'Post Production',
@@ -67,6 +68,7 @@ export function Header({ sidebarCollapsed, onOpenMobileMenu }: HeaderProps) {
   const handleSignOut = async () => {
     setShowProfile(false)
     await signOut()
+    navigate('/login', { replace: true })
   }
 
   const unreadCount = 3

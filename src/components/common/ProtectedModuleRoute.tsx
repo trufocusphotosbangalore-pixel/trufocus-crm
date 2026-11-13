@@ -61,6 +61,7 @@ export function ProtectedModuleRoute({ module, children }: ProtectedModuleRouteP
 
   const moduleTitles: Record<CrmModuleId, string> = {
     dashboard: 'Dashboard',
+    inbox: 'Instagram DM Inbox',
     enquiries: 'Enquiries & Leads',
     work_orders: 'Work Orders & Projects',
     post_production: 'Post Production',

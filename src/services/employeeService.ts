@@ -67,6 +67,7 @@ export const fetchUserAccountsFromCloud = fetchAllEmployeesFromCloud
 
 export const DEFAULT_MODULE_ACCESS: ModuleAccessSettings = {
   dashboard: true,
+  inbox: true,
   enquiries: true,
   projects: true,
   post_production: true,
@@ -85,48 +86,48 @@ export function getDefaultModuleAccessForWorkspaceRole(role: WorkspaceRole): Mod
   }
   if (role === 'manager') {
     return {
-      dashboard: true, enquiries: true, projects: true, post_production: true,
+      dashboard: true, inbox: true, enquiries: true, projects: true, post_production: true,
       data: true, team: true, finances: true, client_requests: true,
       trufocus_ai: true, settings: false, reports: true,
     }
   }
   if (role === 'photographer' || role === 'videographer') {
     return {
-      dashboard: true, enquiries: false, projects: true, post_production: false,
+      dashboard: true, inbox: false, enquiries: false, projects: true, post_production: false,
       data: false, team: false, finances: false, client_requests: false,
       trufocus_ai: false, settings: false, reports: false,
     }
   }
   if (role === 'photo_editor' || role === 'video_editor' || role === 'album_designer') {
     return {
-      dashboard: true, enquiries: false, projects: true, post_production: true,
+      dashboard: true, inbox: false, enquiries: false, projects: true, post_production: true,
       data: false, team: false, finances: false, client_requests: false,
       trufocus_ai: false, settings: false, reports: false,
     }
   }
   if (role === 'finance') {
     return {
-      dashboard: true, enquiries: false, projects: true, post_production: false,
+      dashboard: true, inbox: false, enquiries: false, projects: true, post_production: false,
       data: false, team: false, finances: true, client_requests: false,
       trufocus_ai: false, settings: false, reports: true,
     }
   }
   if (role === 'sales_executive') {
     return {
-      dashboard: true, enquiries: true, projects: true, post_production: false,
+      dashboard: true, inbox: true, enquiries: true, projects: true, post_production: false,
       data: false, team: false, finances: false, client_requests: true,
       trufocus_ai: true, settings: false, reports: false,
     }
   }
   if (role === 'data_operator') {
     return {
-      dashboard: true, enquiries: false, projects: true, post_production: false,
+      dashboard: true, inbox: false, enquiries: false, projects: true, post_production: false,
       data: true, team: false, finances: false, client_requests: false,
       trufocus_ai: false, settings: false, reports: false,
     }
   }
   return {
-    dashboard: true, enquiries: true, projects: true, post_production: false,
+    dashboard: true, inbox: true, enquiries: true, projects: true, post_production: false,
     data: false, team: false, finances: false, client_requests: true,
     trufocus_ai: true, settings: false, reports: false,
   }

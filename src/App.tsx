@@ -18,6 +18,7 @@ const ForgotPassword = lazy(() => import('@/pages/auth/ForgotPassword'))
 const ResetPassword = lazy(() => import('@/pages/auth/ResetPassword'))
 const DataManagementPage = lazy(() => import('@/pages/data/DataManagementPage'))
 const Dashboard = lazy(() => import('@/pages/dashboard/Dashboard'))
+const InstagramInboxPage = lazy(() => import('@/pages/inbox/InstagramInboxPage'))
 const Enquiries = lazy(() => import('@/pages/enquiries/Enquiries'))
 const WorkOrders = lazy(() => import('@/pages/projects/WorkOrders'))
 const WorkOrderNewPage = lazy(() => import('@/pages/projects/WorkOrderNewPage'))
@@ -143,6 +144,7 @@ export default function App() {
                 <Route index element={<Navigate to="/dashboard" replace />} />
                 {/* ── Core CRM & ERP Module Routes ── */}
                 <Route path="/dashboard" element={<ProtectedModuleRoute module="dashboard"><Dashboard /></ProtectedModuleRoute>} />
+                <Route path="/inbox" element={<ProtectedModuleRoute module="inbox"><InstagramInboxPage /></ProtectedModuleRoute>} />
                 <Route path="/customers" element={<ProtectedModuleRoute module="enquiries"><Enquiries /></ProtectedModuleRoute>} />
                 <Route path="/enquiries" element={<ProtectedModuleRoute module="enquiries"><Enquiries /></ProtectedModuleRoute>} />
                 <Route path="/quotations" element={<ProtectedModuleRoute module="enquiries"><Enquiries /></ProtectedModuleRoute>} />

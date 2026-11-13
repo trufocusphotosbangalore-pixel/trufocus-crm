@@ -299,12 +299,15 @@ export async function createEnquiry(
 ): Promise<ApiResponse<Enquiry>> {
   const existing = fetchEnquiriesLocal()
 
-  // Check for duplicate mobile
-  const duplicate = existing.find(e => e.mobile.replace(/\D/g, '') === form.mobile.replace(/\D/g, '') && !e.deleted_at)
-  if (duplicate) {
-    return {
-      data: null,
-      error: `An enquiry already exists for this mobile number (${duplicate.enquiry_number}).`,
+  // Check for duplicate mobile (only when a valid 10+ digit mobile number is provided)
+  const cleanMobile = (form.mobile || '').replace(/\D/g, '')
+  if (cleanMobile.length >= 10 && !(form as any).allow_multiple_events) {
+    const duplicate = existing.find(e => e.mobile && e.mobile.replace(/\D/g, '') === cleanMobile && !e.deleted_at)
+    if (duplicate) {
+      return {
+        data: null,
+        error: `An enquiry already exists for this mobile number (${duplicate.enquiry_number}).`,
+      }
     }
   }
 
@@ -339,9 +342,12 @@ export async function createEnquiry(
     source: form.source || 'manual_entry',
     status: form.status || 'new',
     assigned_to: form.assigned_to || null,
-    assigned_to_name: 'Unassigned',
+    assigned_to_name: (form as any).assigned_to_name || (form.assigned_to ? form.assigned_to : 'Unassigned'),
     notes: form.notes?.trim() || null,
     preferred_contact_method: form.preferred_contact_method || 'whatsapp',
+    instagram_user_id: form.instagram_user_id || null,
+    instagram_username: form.instagram_username || null,
+    instagram_conversation_id: form.instagram_conversation_id || null,
     deleted_at: null,
     created_by: userId,
     created_at: now,

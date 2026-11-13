@@ -52,6 +52,50 @@ function openAiApiPlugin() {
           if (handled) return
         }
 
+        // ─── 0.5 INSTAGRAM DM INTEGRATION ENDPOINTS (/api/instagram/*) ───
+        if (pathname.startsWith('/api/instagram')) {
+          let bodyStr = ''
+          req.on('data', (chunk: any) => { bodyStr += chunk })
+          req.on('end', async () => {
+            try {
+              const queryObj: Record<string, string> = {}
+              parsedUrl.searchParams.forEach((v, k) => { queryObj[k] = v })
+              const fnEvent = {
+                httpMethod: req.method || 'GET',
+                path: pathname,
+                headers: req.headers || {},
+                queryStringParameters: queryObj,
+                body: bodyStr || null,
+              }
+              let fnModule: any
+              if (pathname === '/api/instagram/oauth') {
+                // @ts-ignore
+                fnModule = await import('./netlify/functions/instagram-oauth.cjs')
+              } else if (pathname === '/api/instagram/webhook') {
+                // @ts-ignore
+                fnModule = await import('./netlify/functions/instagram-webhook.cjs')
+              } else {
+                // @ts-ignore
+                fnModule = await import('./netlify/functions/instagram-api.cjs')
+              }
+              const handler = fnModule.handler || fnModule.default?.handler
+              const result = await handler(fnEvent)
+              res.statusCode = result.statusCode || 200
+              if (result.headers) {
+                Object.entries(result.headers).forEach(([k, v]) => {
+                  if (v !== undefined) res.setHeader(k, String(v))
+                })
+              }
+              res.end(result.body || '')
+            } catch (err: any) {
+              res.statusCode = 500
+              res.setHeader('Content-Type', 'application/json')
+              res.end(JSON.stringify({ success: false, error: err?.message || 'Instagram middleware error' }))
+            }
+          })
+          return
+        }
+
         // ─── 1. CHAT COMPLETIONS ENDPOINT (/api/ai/chat) ───
         if (pathname === '/api/ai/chat' && req.method === 'POST') {
           if (!apiKey) {

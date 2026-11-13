@@ -3,6 +3,7 @@ import * as authService from '@/services/authService'
 import * as sessionService from '@/services/sessionService'
 import type { AuthContextValue, Profile } from '@/types/auth'
 import { setActiveRoleId } from '@/services/permissionService'
+import { clearCrewSession } from '@/services/crewSessionService'
 
 // ─── Session Storage Persistence Helpers ──────────────────────────────────────
 
@@ -17,6 +18,7 @@ export function saveSessionProfile(profile: Profile) {
 }
 
 export function getSavedSessionProfile(): Profile | null {
+  if (sessionService.isIntentionallyLoggedOut()) return null
   try {
     const raw = localStorage.getItem(CRM_SESSION_STORAGE_KEY)
     if (!raw) return null
@@ -43,23 +45,31 @@ export const AuthContext = createContext<AuthContextValue | null>(null)
 // ─── Provider hook (used in AuthProvider component) ───────────────────────────
 
 export function useAuthProvider(): AuthContextValue {
-  // Initial state from vault/storage for instantaneous hydration
-  const initialVault = sessionService.getStoredVault()
-  const initialProfile = initialVault?.cachedProfile || getSavedSessionProfile()
+  // Check if user intentionally logged out or has a valid stored session vault
+  const isLoggedOut = sessionService.isIntentionallyLoggedOut()
+  const initialVault = isLoggedOut ? null : sessionService.getStoredVault()
+  const initialProfile = isLoggedOut
+    ? null
+    : initialVault?.cachedProfile || getSavedSessionProfile()
 
   const [user, setUser] = useState<Profile | null>(() => initialProfile)
-  const [accessToken, setAccessToken] = useState<string | null>(null)
+  const [accessToken, setAccessToken] = useState<string | null>(() =>
+    sessionService.getAccessToken()
+  )
   const [sessionState, setSessionState] = useState<
     'authenticated' | 'unauthenticated' | 'restoring' | 'expired'
-  >(() => (initialProfile ? 'restoring' : 'unauthenticated'))
-  const [isLoading, setIsLoading] = useState(true)
+  >(() => (initialProfile ? 'authenticated' : 'unauthenticated'))
+  const [isLoading, setIsLoading] = useState<boolean>(false)
 
   const isRestoringRef = useRef(false)
-  const hasExplicitlyAuthenticatedRef = useRef(false)
+  const isLoggingOutRef = useRef(isLoggedOut)
+  const hasExplicitlyAuthenticatedRef = useRef(Boolean(initialProfile))
 
   /** Apply profile & session credentials to state */
   const applyAuthenticatedUser = useCallback((profile: Profile, token: string | null) => {
+    isLoggingOutRef.current = false
     hasExplicitlyAuthenticatedRef.current = true
+    sessionService.clearIntentionalLogoutFlag()
     setUser(profile)
     setAccessToken(token)
     setSessionState('authenticated')
@@ -76,7 +86,7 @@ export function useAuthProvider(): AuthContextValue {
     }
   }, [])
 
-  /** Clear all authentication credentials from state */
+  /** Clear all authentication credentials and cached permissions from state */
   const applyUnauthenticated = useCallback(() => {
     hasExplicitlyAuthenticatedRef.current = false
     setUser(null)
@@ -84,15 +94,37 @@ export function useAuthProvider(): AuthContextValue {
     setSessionState('unauthenticated')
     setIsLoading(false)
     clearSavedSessionProfile()
+    sessionService.clearStoredVault()
+    clearCrewSession()
   }, [])
 
   /** Validate and restore session on page refresh or startup */
   const restoreSession = useCallback(async () => {
+    // Never restore session if intentional logout occurred or logout is in progress
+    if (isLoggingOutRef.current || sessionService.isIntentionallyLoggedOut()) {
+      applyUnauthenticated()
+      return
+    }
     if (isRestoringRef.current) return
     isRestoringRef.current = true
 
     try {
+      const vault = sessionService.getStoredVault()
+      const savedProf = getSavedSessionProfile()
+      if (!vault && !savedProf) {
+        if (!hasExplicitlyAuthenticatedRef.current) {
+          applyUnauthenticated()
+        }
+        return
+      }
+
       const result = await sessionService.validateAndRestoreSession()
+      // Re-check logout guard after async call
+      if (isLoggingOutRef.current || sessionService.isIntentionallyLoggedOut()) {
+        applyUnauthenticated()
+        return
+      }
+
       if (result.success && result.profile) {
         applyAuthenticatedUser(result.profile, result.accessToken)
       } else if (!hasExplicitlyAuthenticatedRef.current) {
@@ -100,7 +132,10 @@ export function useAuthProvider(): AuthContextValue {
       }
     } catch (err) {
       console.warn('[AUTH] Error during session restoration:', err)
-      // Check if we have a valid fallback
+      if (isLoggingOutRef.current || sessionService.isIntentionallyLoggedOut()) {
+        applyUnauthenticated()
+        return
+      }
       const fallback = sessionService.getStoredVault()
       if (fallback?.cachedProfile && new Date(fallback.expiresAt).getTime() > Date.now()) {
         applyAuthenticatedUser(fallback.cachedProfile, null)
@@ -113,19 +148,37 @@ export function useAuthProvider(): AuthContextValue {
     }
   }, [applyAuthenticatedUser, applyUnauthenticated])
 
-  // Initial session restoration on mount
+  // Initial session validation on mount
   useEffect(() => {
-    restoreSession()
-  }, [restoreSession])
+    if (!sessionService.isIntentionallyLoggedOut()) {
+      restoreSession()
+    } else {
+      applyUnauthenticated()
+    }
+  }, [restoreSession, applyUnauthenticated])
 
   // Periodic automatic token refresh (every 5 minutes)
   useEffect(() => {
     const timer = setInterval(() => {
-      if (user && sessionState === 'authenticated') {
+      if (
+        user &&
+        sessionState === 'authenticated' &&
+        !isLoggingOutRef.current &&
+        !sessionService.isIntentionallyLoggedOut()
+      ) {
         sessionService.validateAndRestoreSession().then((res) => {
+          if (isLoggingOutRef.current || sessionService.isIntentionallyLoggedOut()) {
+            applyUnauthenticated()
+            return
+          }
           if (res.success && res.accessToken) {
             setAccessToken(res.accessToken)
-          } else if (res.reason === 'SESSION_EXPIRED' || res.reason === 'SESSION_REVOKED' || res.reason === 'ACCOUNT_DISABLED') {
+          } else if (
+            res.reason === 'SESSION_EXPIRED' ||
+            res.reason === 'SESSION_REVOKED' ||
+            res.reason === 'ACCOUNT_DISABLED' ||
+            res.reason === 'INTENTIONAL_LOGOUT'
+          ) {
             applyUnauthenticated()
           }
         })
@@ -137,10 +190,14 @@ export function useAuthProvider(): AuthContextValue {
 
   // Multi-tab synchronization listener
   useEffect(() => {
-    const unsubscribeSync = sessionService.onAuthSync((type, payload) => {
+    const unsubscribeSync = sessionService.onAuthSync((type) => {
       if (type === 'LOGOUT') {
+        isLoggingOutRef.current = true
+        sessionService.markIntentionalLogout()
         applyUnauthenticated()
       } else if (type === 'LOGIN') {
+        isLoggingOutRef.current = false
+        sessionService.clearIntentionalLogoutFlag()
         restoreSession()
       }
     })
@@ -150,6 +207,10 @@ export function useAuthProvider(): AuthContextValue {
 
   const signIn = useCallback(
     async (email: string, password: string, customProfile?: Partial<Profile>) => {
+      // Clear any previous logout state before authenticating
+      isLoggingOutRef.current = false
+      sessionService.clearIntentionalLogoutFlag()
+
       const result = await authService.signIn(email, password, customProfile)
       if (result.error) throw new Error(result.error)
       if (!result.data) throw new Error('No user profile returned.')
@@ -162,17 +223,28 @@ export function useAuthProvider(): AuthContextValue {
   )
 
   const signOut = useCallback(async () => {
-    setIsLoading(true)
+    // 1. Mark intentional logout & clear auth state synchronously (NEVER set isLoading=true on logout)
+    isLoggingOutRef.current = true
+    hasExplicitlyAuthenticatedRef.current = false
+    sessionService.markIntentionalLogout()
+    applyUnauthenticated()
+
+    // 2. Terminate session cookies/vaults and sign out from backend providers
     try {
-      await sessionService.terminateSession()
       await authService.signOut()
+    } catch (err) {
+      console.warn('[AUTH] Non-critical error during backend signOut:', err)
     } finally {
+      // Ensure state remains cleanly unauthenticated
       applyUnauthenticated()
-      setIsLoading(false)
     }
   }, [applyUnauthenticated])
 
   const refreshSession = useCallback(async (): Promise<boolean> => {
+    if (isLoggingOutRef.current || sessionService.isIntentionallyLoggedOut()) {
+      applyUnauthenticated()
+      return false
+    }
     try {
       const res = await sessionService.validateAndRestoreSession()
       if (res.success && res.profile) {
@@ -205,7 +277,11 @@ export function useAuthProvider(): AuthContextValue {
   const role = user?.role_id || user?.workspace_role || user?.role || null
   const department = sessionService.deriveDepartment(user)
   const permissions = user?.module_access || null
-  const isAuthenticated = !!user && sessionState === 'authenticated'
+  const isAuthenticated =
+    !!user &&
+    sessionState === 'authenticated' &&
+    !isLoggingOutRef.current &&
+    !sessionService.isIntentionallyLoggedOut()
 
   return {
     user,
