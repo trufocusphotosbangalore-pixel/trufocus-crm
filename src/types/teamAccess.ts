@@ -1,3 +1,31 @@
+export type EmployeeWorkspaceType = 'production_crew' | 'crm_operations'
+
+export type DataVisibilityScope =
+  | 'own_records'
+  | 'assigned_records'
+  | 'department_records'
+  | 'all_records'
+
+export type PermissionTemplateId =
+  | 'sales_executive'
+  | 'client_coordinator'
+  | 'operations_manager'
+  | 'accountant'
+  | 'production_manager'
+  | 'custom_employee'
+
+export type PermissionActionKey =
+  | 'view'
+  | 'create'
+  | 'edit'
+  | 'delete'
+  | 'assign'
+  | 'approve'
+  | 'export'
+  | 'export_share'
+  | 'manage'
+  | 'reply'
+
 export type CrmModuleId =
   | 'dashboard'
   | 'inbox'
@@ -5,13 +33,15 @@ export type CrmModuleId =
   | 'work_orders'
   | 'post_production'
   | 'data'
-  | 'team'
+  | 'direct_sales'
   | 'finances'
+  | 'team'
   | 'client_requests'
+  | 'wedding_films'
   | 'trufocus_ai'
   | 'reports'
-  | 'settings'
   | 'portal_management'
+  | 'settings'
   | 'gallery'
   | 'documents'
   | 'analytics'
@@ -39,8 +69,34 @@ export interface ModuleCrudPermission {
   create: boolean
   edit: boolean
   delete: boolean
+  assign?: boolean
   approve: boolean
   export_share: boolean
+  export?: boolean
+  manage?: boolean
+  reply?: boolean
+  data_scope?: DataVisibilityScope
+}
+
+export type EmployeeActionPermissionsMap = Partial<Record<CrmModuleId, ModuleCrudPermission>>
+
+export interface CrmModuleRegistryEntry {
+  id: CrmModuleId
+  label: string
+  description: string
+  path: string
+  supportedActions: Array<'view' | 'create' | 'edit' | 'delete' | 'assign' | 'approve' | 'export' | 'manage' | 'reply'>
+  supportsDataScope: boolean
+}
+
+export interface PermissionTemplateDefinition {
+  id: PermissionTemplateId
+  name: string
+  description: string
+  workspace_type: EmployeeWorkspaceType
+  default_data_scope: DataVisibilityScope
+  module_access: Record<string, boolean>
+  action_permissions: Record<CrmModuleId, ModuleCrudPermission>
 }
 
 export interface SpecializedWorkOrderPermissions {
@@ -129,6 +185,10 @@ export interface PermissionAuditLog {
   action: string
   actor: string
   target_role: string
+  target_employee_id?: string
+  target_employee_name?: string
+  previous_values?: Record<string, any> | null
+  new_values?: Record<string, any> | null
   details: string
   created_at: string
 }

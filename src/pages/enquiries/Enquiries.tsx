@@ -46,7 +46,7 @@ type ModalState =
 
 export default function Enquiries() {
   const { user } = useAuth()
-  const { hasPermission } = useTeamPermissions()
+  const { hasPermission, filterRecordsByDataScope } = useTeamPermissions()
   const navigate = useNavigate()
   const toast = useToast()
 
@@ -74,10 +74,13 @@ export default function Enquiries() {
     filters.event_type !== 'all' ||
     filters.date_range !== 'all'
 
+  // Enforce Data-Level Visibility Scope (own_records / assigned_records / department_records / all_records)
+  const scopedEnquiries = filterRecordsByDataScope(result.items || [], 'enquiries')
+
   // Calculate Status Badge Counts
-  const allEnquiries = result.items || []
+  const allEnquiries = scopedEnquiries
   const counts = {
-    all: result.meta.total,
+    all: scopedEnquiries.length,
     new: allEnquiries.filter(e => e.status === 'new').length,
     quotation_sent: allEnquiries.filter(e => e.status === 'quotation_sent').length,
     customer_reviewing: allEnquiries.filter(e => e.status === 'customer_reviewing').length,
@@ -88,8 +91,21 @@ export default function Enquiries() {
 
   // ─── Handlers ───────────────────────────────────────────────────────────────
 
-  const openCreate = () => setModal({ open: true, mode: 'create', enquiry: null })
-  const openEdit = (e: Enquiry) => setModal({ open: true, mode: 'edit', enquiry: e })
+  const openCreate = () => {
+    if (!hasPermission('enquiries', 'create')) {
+      toast.error('You have View-Only access to Enquiries and cannot create new leads.')
+      return
+    }
+    setModal({ open: true, mode: 'create', enquiry: null })
+  }
+  const openEdit = (e: Enquiry) => {
+    if (!hasPermission('enquiries', 'edit')) {
+      toast.error('You have View-Only access to Enquiries and cannot edit records.')
+      setModal({ open: true, mode: 'view', enquiry: e })
+      return
+    }
+    setModal({ open: true, mode: 'edit', enquiry: e })
+  }
   const openView = (e: Enquiry) => setModal({ open: true, mode: 'view', enquiry: e })
   const closeModal = () => setModal({ open: false })
 
@@ -98,6 +114,10 @@ export default function Enquiries() {
     if (existing) {
       setQuotationViewModal({ open: true, quotation: existing })
     } else {
+      if (!hasPermission('enquiries', 'create') && !hasPermission('enquiries', 'edit')) {
+        toast.error('You do not have permission to create or edit quotations.')
+        return
+      }
       setQuotationEditorModal({ open: true, enquiry: e, quotation: null })
     }
   }
@@ -105,6 +125,10 @@ export default function Enquiries() {
   const handleSubmit = async (form: EnquiryFormData) => {
     if (!modal.open) return
     if (modal.mode === 'create') {
+      if (!hasPermission('enquiries', 'create')) {
+        toast.error('Access denied: Cannot create enquiries.')
+        return
+      }
       const userId = user?.id || 'usr-admin'
       const { error } = await createEnquiry(form, userId)
       if (error) {
@@ -113,6 +137,10 @@ export default function Enquiries() {
       }
       toast.success('Enquiry created successfully!')
     } else if (modal.mode === 'edit') {
+      if (!hasPermission('enquiries', 'edit')) {
+        toast.error('Access denied: Cannot edit enquiries.')
+        return
+      }
       const { error } = await updateEnquiry(modal.enquiry.id, form)
       if (error) {
         toast.error(error)
@@ -123,6 +151,10 @@ export default function Enquiries() {
   }
 
   const handleDelete = async (id: string) => {
+    if (!hasPermission('enquiries', 'delete')) {
+      toast.error('You do not have Delete permission for Enquiries.')
+      return
+    }
     const { error } = await deleteEnquiry(id)
     if (error) {
       toast.error('Failed to delete enquiry.')
@@ -132,6 +164,10 @@ export default function Enquiries() {
   }
 
   const handleStatusChange = async (id: string, newStatus: EnquiryStatus) => {
+    if (!hasPermission('enquiries', 'edit')) {
+      toast.error('You have View-Only access and cannot change enquiry status.')
+      return
+    }
     const { error } = await updateEnquiry(id, { status: newStatus })
     if (error) {
       toast.error('Failed to update status.')
@@ -213,20 +249,20 @@ export default function Enquiries() {
             onReset={resetFilters}
             onNewEnquiry={openCreate}
             onImport={handleImport}
-            allEnquiries={result.items || []}
-            totalCount={result.meta.total}
+            allEnquiries={scopedEnquiries}
+            totalCount={scopedEnquiries.length}
             onOpenColumnSettings={() => setShowColumnDrawer(true)}
           />
 
           <div className="bg-white rounded-2xl border border-[#E5E7EB] shadow-xs overflow-hidden">
             <EnquiryTable
-              enquiries={result.items || []}
+              enquiries={scopedEnquiries}
               isLoading={isLoading}
               sort={sort}
               page={page}
               pageSize={pageSize}
-              total={result.meta.total}
-              totalPages={result.meta.totalPages}
+              total={scopedEnquiries.length}
+              totalPages={Math.max(1, Math.ceil(scopedEnquiries.length / pageSize))}
               hasFilters={hasFilters}
               showColumnDrawer={showColumnDrawer}
               onCloseColumnDrawer={() => setShowColumnDrawer(false)}

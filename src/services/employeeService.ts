@@ -20,7 +20,13 @@ import type {
   LoginAuditLog,
 } from '@/types/teamLogin'
 export type { UserAccount, WorkspaceRole, EmploymentType }
-import { loadAllRoleConfigs } from './permissionService'
+import {
+  loadAllRoleConfigs,
+  migrateEmployeeAccountPermissions,
+  logPermissionAction,
+  isOwnerOrAdminUser,
+  getActiveSessionUser,
+} from './permissionService'
 
 // In-memory cache (ephemeral per browser tab). Do NOT persist to localStorage.
 let EMPLOYEES_CACHE: UserAccount[] = []
@@ -332,6 +338,28 @@ export async function fetchAllEmployeesFromCloud(): Promise<UserAccount[]> {
   let rows: any[] = []
   const cloudFoundIds = new Set<string>()
 
+  // 1. Fetch from serverless provisioner (/api/employees/provision) which reads Netlify Blobs + Firestore
+  if (typeof window !== 'undefined' && typeof fetch === 'function') {
+    try {
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 2500)
+      const res = await fetch('/api/employees/provision', {
+        method: 'GET',
+        signal: controller.signal,
+      })
+      clearTimeout(timer)
+      if (res.ok) {
+        const json = await res.json()
+        if (Array.isArray(json?.employees) && json.employees.length > 0) {
+          rows.push(...json.employees)
+          for (const emp of json.employees) {
+            if (emp?.id) cloudFoundIds.add(emp.id)
+          }
+        }
+      }
+    } catch {}
+  }
+
   for (const table of candidateTables) {
     try {
       esLog('FETCH_ATTEMPT', { component: 'EmployeeService', service: 'fetchAllEmployeesFromCloud', table, query: "select('*')" })
@@ -350,7 +378,7 @@ export async function fetchAllEmployeesFromCloud(): Promise<UserAccount[]> {
       }
 
       selectedTable = table
-      rows = data
+      rows.push(...data)
       for (const r of data) {
         for (const unwrapped of unwrapEmployeeRow(r)) {
           if (unwrapped.id) cloudFoundIds.add(unwrapped.id)
@@ -514,7 +542,7 @@ export async function fetchAllEmployeesFromCloud(): Promise<UserAccount[]> {
     const empType: EmploymentType = a.employment_type || (a.team_type as any) || 'in_house'
     const opRoles = extractOperationalRolesFromAccount(a)
 
-    return {
+    return migrateEmployeeAccountPermissions({
       ...a,
       workspace_role: wsRole,
       employment_type: empType,
@@ -526,18 +554,11 @@ export async function fetchAllEmployeesFromCloud(): Promise<UserAccount[]> {
         (wsRole === 'owner' || wsRole === 'administrator' ? 'admin' : wsRole === 'manager' ? 'manager' : 'staff'),
       job_roles: opRoles,
       module_access: a.module_access || getDefaultModuleAccessForWorkspaceRole(wsRole),
-    }
+    })
   })
 
   EMPLOYEES_CACHE = sanitized
   saveLocalAccountsBackup(sanitized)
-
-  // Ensure canonical accounts exist in cloud DB so all browsers share the same single source of truth
-  for (const acc of sanitized) {
-    if (acc.id && !cloudFoundIds.has(acc.id)) {
-      pushEmployeeToCloudDB(acc.id, acc).catch(() => {})
-    }
-  }
 
   esLog('FETCH', {
     component: 'EmployeeService',
@@ -688,7 +709,7 @@ export async function createEmployeeInCloud(
     const loginRequired = Boolean(
       options?.loginRequired ?? data.login_enabled ?? providedPassword.length > 0
     )
-    const loginMethod: 'invitation' | 'temporary_password' | 'offline' = !loginRequired
+    const loginMethod: 'invitation' | 'temporary_password' | 'crew_portal' | 'offline' = !loginRequired
       ? 'offline'
       : options?.loginMethod ||
         data.login_method ||
@@ -1106,12 +1127,34 @@ export async function updateEmployeeInCloud(
   updates: Partial<UserAccount>,
   updatedBy = 'Administrator'
 ): Promise<UserAccount | null> {
+  // Backend Security Guard: Prevent non-Owner/non-Admin employees from changing permissions or roles
+  const activeSession = getActiveSessionUser()
+  const isUpdatingPermissions =
+    updates.module_access !== undefined ||
+    updates.action_permissions !== undefined ||
+    updates.data_visibility_scope !== undefined ||
+    updates.workspace_role !== undefined ||
+    updates.system_role !== undefined ||
+    updates.workspace_type !== undefined
+
+  if (isUpdatingPermissions && activeSession && !isOwnerOrAdminUser(activeSession)) {
+    throw new Error('PERMISSION_ESCALATION_BLOCKED:Only the Studio Owner or Administrator can modify employee permissions.')
+  }
+
   esLog('UPDATE', { component: 'EmployeeService', service: 'updateEmployeeInCloud', table: 'user_accounts', query: `fetchAllEmployeesFromCloud -> find id=${userId}`, userId })
   const accounts = await fetchAllEmployeesFromCloud()
   const index = accounts.findIndex((a) => a.id === userId || a.employee_id === userId)
   if (index === -1) return null
 
   const currentAcc = accounts[index]
+
+  // Protect Master Owner Account from ever losing Owner access
+  if (currentAcc.employee_id === 'OWNER-001' || currentAcc.email === 'owner@trufocusphotos.com') {
+    if (updates.account_status === 'inactive' || updates.login_enabled === false) {
+      throw new Error('OWNER_ACCOUNT_PROTECTED:Master Owner account cannot be deactivated or locked out.')
+    }
+  }
+
   const candidateRole = (updates.workspace_role || updates.role_id || currentAcc.workspace_role || currentAcc.role_id) as string
   if (!isValidWorkspaceRole(candidateRole)) {
     throw new Error(`EMPLOYEE_INVALID_WORKSPACE_ROLE:${candidateRole}`)
@@ -1143,17 +1186,91 @@ export async function updateEmployeeInCloud(
     normalizedUpdates.specializations = cleanRoles
   }
 
-  const updatedAcc: UserAccount = {
+  const updatedAcc: UserAccount = migrateEmployeeAccountPermissions({
     ...currentAcc,
     ...normalizedUpdates,
     updated_at: new Date().toISOString(),
-  }
+  })
 
   accounts[index] = updatedAcc
   // Update in-memory cache and local storage backup immediately
   EMPLOYEES_CACHE = accounts
   saveLocalAccountsBackup(accounts)
-  await pushEmployeeToCloudDB(currentAcc.id, updatedAcc)
+
+  // If the updated employee is currently signed in on this browser, update active session immediately
+  if (typeof window !== 'undefined') {
+    try {
+      const sessRaw = localStorage.getItem('trufocus_active_crm_session_v1')
+      if (sessRaw) {
+        const sess = JSON.parse(sessRaw)
+        if (
+          sess &&
+          (sess.id === updatedAcc.id ||
+            (sess.email && sess.email.toLowerCase() === updatedAcc.email.toLowerCase()))
+        ) {
+          localStorage.setItem(
+            'trufocus_active_crm_session_v1',
+            JSON.stringify({
+              ...sess,
+              workspace_role: updatedAcc.workspace_role,
+              workspace_type: updatedAcc.workspace_type,
+              module_access: updatedAcc.module_access,
+              action_permissions: updatedAcc.action_permissions,
+              data_visibility_scope: updatedAcc.data_visibility_scope,
+              module_data_scopes: updatedAcc.module_data_scopes,
+              account_status: updatedAcc.account_status,
+            })
+          )
+        }
+      }
+      window.dispatchEvent(new CustomEvent('trufocus_permissions_updated'))
+    } catch {}
+  }
+
+  // Persist to serverless endpoint + cloud DB
+  if (typeof window !== 'undefined' && typeof fetch === 'function') {
+    fetch('/api/employees/provision', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'update-employee',
+        employeeId: currentAcc.id,
+        updates: updatedAcc,
+        actor: updatedBy,
+      }),
+    }).catch(() => {})
+  }
+
+  await raceTimeout(pushEmployeeToCloudDB(currentAcc.id, updatedAcc), 2500, false)
+
+  if (isUpdatingPermissions) {
+    const enabledMods = Object.entries(updatedAcc.module_access || {})
+      .filter(([, v]) => Boolean(v))
+      .map(([k]) => k)
+      .join(', ')
+    logPermissionAction(
+      'Employee Permissions Updated',
+      updatedBy,
+      updatedAcc.workspace_role,
+      `Updated workspace (${updatedAcc.workspace_type || 'crm_operations'}), data scope (${updatedAcc.data_visibility_scope || 'all_records'}), and modules [${enabledMods}] for ${updatedAcc.employee_name} (${updatedAcc.employee_id})`,
+      {
+        target_employee_id: updatedAcc.employee_id || updatedAcc.id,
+        target_employee_name: updatedAcc.employee_name,
+        previous_values: {
+          workspace_type: currentAcc.workspace_type,
+          workspace_role: currentAcc.workspace_role,
+          data_visibility_scope: currentAcc.data_visibility_scope,
+          module_access: currentAcc.module_access,
+        },
+        new_values: {
+          workspace_type: updatedAcc.workspace_type,
+          workspace_role: updatedAcc.workspace_role,
+          data_visibility_scope: updatedAcc.data_visibility_scope,
+          module_access: updatedAcc.module_access,
+        },
+      }
+    )
+  }
 
   broadcastEmployeeSyncEvent()
   logLoginAudit('Account Updated', updatedBy, updatedAcc.username, `Updated account details for ${updatedAcc.employee_name}`)

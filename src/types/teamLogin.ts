@@ -1,3 +1,11 @@
+import type {
+  EmployeeWorkspaceType,
+  DataVisibilityScope,
+  PermissionTemplateId,
+  EmployeeActionPermissionsMap,
+  CrmModuleId,
+} from './teamAccess'
+
 export type AccountStatus = 'active' | 'inactive' | 'locked'
 
 export type LoginStatusBadge = 'active' | 'never_logged_in' | 'disabled'
@@ -18,22 +26,28 @@ export type WorkspaceRole =
   | 'album_designer'
   | 'data_operator'
   | 'finance'
+  | 'accountant'
   | 'sales_executive'
   | 'client_manager'
 
 export interface ModuleAccessSettings {
-  [key: string]: boolean
+  [key: string]: boolean | undefined
   dashboard: boolean
+  inbox?: boolean
   enquiries: boolean
   projects: boolean
+  work_orders?: boolean
   post_production: boolean
   data: boolean
+  direct_sales?: boolean
   team: boolean
   finances: boolean
   client_requests: boolean
+  wedding_films?: boolean
   trufocus_ai: boolean
   settings: boolean
   reports: boolean
+  portal_management?: boolean
 }
 
 export interface UserAccount {
@@ -44,6 +58,7 @@ export interface UserAccount {
   profile_photo?: string
   photo_url?: string
   department: string
+  designation?: string
   username: string
   email: string
   email_address?: string
@@ -55,6 +70,7 @@ export interface UserAccount {
   role_id: string
   role_name: string
   workspace_role: WorkspaceRole
+  workspace_type?: EmployeeWorkspaceType
   employment_type: EmploymentType
   employee_type?: string
   employment_status?: string
@@ -70,11 +86,17 @@ export interface UserAccount {
   team_type: TeamType
   job_roles: string[]
   module_access: ModuleAccessSettings
+  permission_template?: PermissionTemplateId
+  action_permissions?: EmployeeActionPermissionsMap
+  data_visibility_scope?: DataVisibilityScope
+  module_data_scopes?: Partial<Record<CrmModuleId, DataVisibilityScope>>
   auth_user_id?: string
   account_status: AccountStatus
   status?: AccountStatus
   login_enabled: boolean
-  login_method?: 'invitation' | 'temporary_password' | 'offline'
+  login_method?: 'invitation' | 'temporary_password' | 'crew_portal' | 'offline'
+  crew_portal_enabled?: boolean
+  crew_portal_pin?: string
   invitation_status?: 'invitation_sent' | 'invitation_pending' | 'invitation_failed' | 'active' | 'none'
   invitation_sent_at?: string | null
   invitation_error?: string | null

@@ -18,6 +18,7 @@ import {
   LogOut,
   ChevronLeft,
   ChevronRight,
+  BarChart3,
 } from 'lucide-react'
 import { InstagramIcon as Instagram } from '@/components/ui/InstagramIcon'
 import { cn } from '@/utils/cn'
@@ -41,6 +42,7 @@ const mainNavItems: NavItem[] = [
   { id: 'direct-sales', label: 'Direct Sales', path: '/direct-sales', icon: ShoppingBag },
   { id: 'team', label: 'Team Workspace', path: '/team/directory', icon: Users },
   { id: 'finances', label: 'Finances', path: '/finances', icon: CreditCard },
+  { id: 'reports', label: 'Reports', path: '/reports', icon: BarChart3 },
   { id: 'client-requests', label: 'Client Requests', path: '/client-requests', icon: Inbox },
 ]
 
@@ -58,9 +60,10 @@ const navToModuleMap: Record<string, CrmModuleId> = {
   projects: 'work_orders',
   'post-production': 'post_production',
   data: 'data',
-  'direct-sales': 'finances',
+  'direct-sales': 'direct_sales',
   team: 'team',
   finances: 'finances',
+  reports: 'reports',
   'client-requests': 'client_requests',
   ai: 'trufocus_ai',
   settings: 'settings',
@@ -126,18 +129,12 @@ export function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose }: Side
   const visibleMainNav = customizedMainNavItems.filter((item) => {
     const modId = navToModuleMap[item.id]
     if (!modId) return true
-    if (user?.module_access && typeof user.module_access[modId] === 'boolean') {
-      return user.module_access[modId]
-    }
     return canAccessModule(modId)
   })
 
   const visibleAccountNav = accountNavItems.filter((item) => {
     const modId = navToModuleMap[item.id]
     if (!modId) return true
-    if (user?.module_access && typeof user.module_access[modId] === 'boolean') {
-      return user.module_access[modId]
-    }
     return canAccessModule(modId)
   })
 

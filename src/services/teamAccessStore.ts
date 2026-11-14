@@ -24,9 +24,9 @@ const AUDIT_LOGS_KEY = 'trufocus_crm_permission_audit_logs_v1'
 
 const MODULE_LIST: CrmModuleId[] = [
   'dashboard', 'inbox', 'enquiries', 'work_orders', 'post_production',
-  'data', 'team', 'finances', 'client_requests', 'trufocus_ai',
-  'reports', 'settings', 'portal_management', 'gallery',
-  'documents', 'analytics', 'notifications',
+  'data', 'direct_sales', 'team', 'finances', 'client_requests',
+  'wedding_films', 'trufocus_ai', 'reports', 'settings', 'portal_management',
+  'gallery', 'documents', 'analytics', 'notifications',
 ]
 
 function createDefaultCrud(
@@ -257,19 +257,34 @@ export function logPermissionAction(
   action: string,
   actor: string,
   targetRole: string,
-  details: string
+  details: string,
+  extra?: {
+    target_employee_id?: string
+    target_employee_name?: string
+    previous_values?: Record<string, any> | null
+    new_values?: Record<string, any> | null
+  }
 ): void {
   const logs = loadAuditLogs()
   const newEntry: PermissionAuditLog = {
-    id: 'log_' + Date.now(),
+    id: 'log_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
     action,
     actor,
     target_role: targetRole,
+    target_employee_id: extra?.target_employee_id,
+    target_employee_name: extra?.target_employee_name,
+    previous_values: extra?.previous_values ?? null,
+    new_values: extra?.new_values ?? null,
     details,
     created_at: new Date().toISOString(),
   }
+  const nextLogs = [newEntry, ...logs].slice(0, 500)
   try {
-    localStorage.setItem(AUDIT_LOGS_KEY, JSON.stringify([newEntry, ...logs]))
+    localStorage.setItem(AUDIT_LOGS_KEY, JSON.stringify(nextLogs))
+    pushEntityToCloud('permission_audit_logs', 'main', nextLogs)
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('trufocus_permissions_updated'))
+    }
   } catch (e) {
     console.error('Error logging permission action:', e)
   }

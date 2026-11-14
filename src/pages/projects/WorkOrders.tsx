@@ -81,7 +81,7 @@ export default function WorkOrders() {
   const navigate = useNavigate()
   const location = useLocation()
   const { user } = useAuth()
-  const { hasPermission } = useTeamPermissions()
+  const { hasPermission, filterRecordsByDataScope } = useTeamPermissions()
   const toast = useToast()
   const {
     result, isLoading, filters, sort, page, pageSize,
@@ -182,16 +182,38 @@ export default function WorkOrders() {
 
   const currentStatusFilter = filters.status || 'all'
 
+  const scopedWorkOrders = useMemo(
+    () => filterRecordsByDataScope(result.items || [], 'work_orders'),
+    [result.items, filterRecordsByDataScope]
+  )
+
   // ─── Handlers ────────────────────────────────────────────────────────────────
 
-  const openWizard = () => navigate('/work-orders/new')
+  const openWizard = () => {
+    if (!hasPermission('work_orders', 'create')) {
+      toast.error('You have View-Only access to Work Orders and cannot create new work orders.')
+      return
+    }
+    navigate('/work-orders/new')
+  }
   const openView = (wo: WorkOrder) => navigate(`/work-orders/${wo.id}`)
-  const openEdit = (wo: WorkOrder) => setDrawer({ open: true, mode: 'wizard', workOrder: wo })
+  const openEdit = (wo: WorkOrder) => {
+    if (!hasPermission('work_orders', 'edit')) {
+      toast.error('You have View-Only access to Work Orders and cannot edit records.')
+      navigate(`/work-orders/${wo.id}`)
+      return
+    }
+    setDrawer({ open: true, mode: 'wizard', workOrder: wo })
+  }
   const closeDrawer = () => setDrawer({ open: false })
 
   const handleWizardSubmit = async (data: WorkOrderWizardData, isDraft: boolean) => {
     if (!user) return
     if (drawer.open && drawer.mode === 'wizard' && drawer.workOrder) {
+      if (!hasPermission('work_orders', 'edit')) {
+        toast.error('Access denied: Cannot edit work orders.')
+        return
+      }
       const updates = wizardDataToWorkOrderUpdates(data, drawer.workOrder)
       const { error } = await updateWorkOrder(drawer.workOrder.id, updates)
       if (error) {
@@ -201,6 +223,10 @@ export default function WorkOrders() {
         closeDrawer()
       }
     } else {
+      if (!hasPermission('work_orders', 'create')) {
+        toast.error('Access denied: Cannot create work orders.')
+        return
+      }
       const { data: createdWO, error } = await createWorkOrder(data, user.id, isDraft)
       if (error) {
         toast.error(error)
@@ -219,6 +245,10 @@ export default function WorkOrders() {
   }
 
   const handleRestore = async (id: string) => {
+    if (!hasPermission('work_orders', 'edit')) {
+      toast.error('Access denied: Cannot restore work orders.')
+      return
+    }
     const res = woService.unarchiveWorkOrder(id, user?.full_name || 'Admin')
     if (res.success) {
       toast.success(res.message)
@@ -229,10 +259,14 @@ export default function WorkOrders() {
   }
 
   const handleExport = () => {
-    if (result.items.length === 0) return
-    const csv = woService.exportWorkOrdersCSV(result.items)
+    if (!hasPermission('work_orders', 'export')) {
+      toast.error('You do not have Export permission for Work Orders.')
+      return
+    }
+    if (scopedWorkOrders.length === 0) return
+    const csv = woService.exportWorkOrdersCSV(scopedWorkOrders)
     woService.downloadCSV(csv, `work-orders-${new Date().toISOString().split('T')[0]}.csv`)
-    toast.success(`Exported ${result.items.length} work orders.`)
+    toast.success(`Exported ${scopedWorkOrders.length} work orders.`)
   }
 
   const handleImport = () => {
@@ -414,13 +448,13 @@ export default function WorkOrders() {
             )}
           >
             <WorkOrderTable
-              workOrders={result.items}
+              workOrders={scopedWorkOrders}
               isLoading={isLoading}
               sort={sort}
               page={page}
               pageSize={pageSize}
-              total={result.meta.total}
-              totalPages={result.meta.totalPages}
+              total={scopedWorkOrders.length}
+              totalPages={Math.max(1, Math.ceil(scopedWorkOrders.length / pageSize))}
               hasFilters={hasFilters}
               onSort={setSort}
               onPage={setPage}

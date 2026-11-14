@@ -185,7 +185,59 @@ export async function signIn(
     console.warn('[Firebase Auth] Firebase sign in error:', error.message)
   }
 
-  // 4. Cached + Cloud accounts check
+  // 4. Server-side verify-login + Cached & Cloud accounts check
+  if (typeof window !== 'undefined' && typeof fetch === 'function') {
+    try {
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 3000)
+      const srvRes = await fetch('/api/employees/provision?action=verify-login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: cleanEmail, password }),
+        signal: controller.signal,
+      })
+      clearTimeout(timer)
+      if (srvRes.ok) {
+        const srvJson = await srvRes.json()
+        if (srvJson?.ok && srvJson?.authenticated && srvJson?.employee) {
+          const emp = srvJson.employee
+          const wsRole = emp.workspace_role || emp.role_id || 'photographer'
+          return {
+            data: {
+              id: emp.id || emp.auth_user_id || 'usr_' + Date.now(),
+              email: emp.email || cleanEmail,
+              full_name: emp.employee_name || emp.full_name || 'Staff Member',
+              avatar_url: emp.profile_photo || null,
+              role: mapAccountRoleToUserRole(emp.role_id, emp.system_role),
+              workspace_role: wsRole,
+              workspace_type: emp.workspace_type || 'crm_operations',
+              department: emp.department || 'Operations',
+              designation: emp.designation || emp.role_name || 'Staff',
+              role_id: wsRole,
+              role_name: emp.role_name || 'Staff',
+              system_role: emp.system_role || 'staff',
+              job_roles: emp.job_roles || [],
+              module_access: emp.module_access || getDefaultModuleAccessForWorkspaceRole(wsRole),
+              permission_template: emp.permission_template,
+              action_permissions: emp.action_permissions,
+              data_visibility_scope: emp.data_visibility_scope || 'assigned_records',
+              module_data_scopes: emp.module_data_scopes,
+              force_password_change: Boolean(emp.force_password_change),
+              company: 'Trufocus Photography',
+              phone: emp.mobile || null,
+              is_active: emp.account_status !== 'inactive',
+              created_at: emp.created_at || new Date().toISOString(),
+              updated_at: emp.updated_at || new Date().toISOString(),
+              created_by: null,
+              deleted_at: null,
+            },
+            error: null,
+          }
+        }
+      }
+    } catch {}
+  }
+
   let accounts = getCachedUserAccounts()
   let targetAcc = accounts.find(
     (a) =>
@@ -205,10 +257,22 @@ export async function signIn(
     } catch {}
   }
   if (targetAcc) {
+    if (targetAcc.account_status === 'inactive') {
+      return {
+        data: null,
+        error: 'This employee account has been deactivated by the administrator.',
+      }
+    }
     if (targetAcc.login_enabled === false || targetAcc.login_method === 'offline') {
       return {
         data: null,
         error: 'Dashboard login is disabled for this offline team member.',
+      }
+    }
+    if (targetAcc.workspace_type === 'production_crew' && targetAcc.login_method === 'crew_portal') {
+      return {
+        data: null,
+        error: 'This account is configured for the Production Crew Portal. Please sign in at /crew/login.',
       }
     }
     const isHashMatch = await verifyPasswordSecurely(password, targetAcc.password_hash)
@@ -222,11 +286,19 @@ export async function signIn(
         avatar_url: targetAcc.profile_photo || null,
         role: mapAccountRoleToUserRole(targetAcc.role_id, targetAcc.system_role),
         workspace_role: wsRole,
+        workspace_type: targetAcc.workspace_type || 'crm_operations',
+        department: targetAcc.department || 'Operations',
+        designation: targetAcc.designation || targetAcc.role_name || 'Staff',
         role_id: wsRole,
         role_name: targetAcc.role_name || 'Staff',
         system_role: targetAcc.system_role || 'staff',
         job_roles: targetAcc.job_roles || [],
         module_access: targetAcc.module_access || getDefaultModuleAccessForWorkspaceRole(wsRole),
+        permission_template: targetAcc.permission_template,
+        action_permissions: targetAcc.action_permissions,
+        data_visibility_scope: targetAcc.data_visibility_scope || 'assigned_records',
+        module_data_scopes: targetAcc.module_data_scopes,
+        force_password_change: Boolean(targetAcc.force_password_change),
         company: 'Trufocus Photography',
         phone: targetAcc.mobile || null,
         is_active: true,

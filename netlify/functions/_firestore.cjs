@@ -1,9 +1,141 @@
 const https = require('https');
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
 
 const FIREBASE_PROJECT_ID =
   process.env.VITE_FIREBASE_PROJECT_ID ||
   process.env.FIREBASE_PROJECT_ID ||
   'trufocus-crm';
+
+const LOCAL_FALLBACK_FILE = path.join(os.tmpdir(), 'trufocus_crm_cloud_store_v1.json');
+
+function readLocalFallbackStore() {
+  try {
+    if (fs.existsSync(LOCAL_FALLBACK_FILE)) {
+      return JSON.parse(fs.readFileSync(LOCAL_FALLBACK_FILE, 'utf8'));
+    }
+  } catch {}
+  return {};
+}
+
+function writeLocalFallbackStore(storeObj) {
+  try {
+    fs.writeFileSync(LOCAL_FALLBACK_FILE, JSON.stringify(storeObj, null, 2), 'utf8');
+  } catch {}
+}
+
+let blobsModule = null;
+function getNetlifyBlobsStore() {
+  try {
+    if (!blobsModule) {
+      blobsModule = require('@netlify/blobs');
+    }
+    if (blobsModule && typeof blobsModule.getStore === 'function') {
+      return blobsModule.getStore({
+        name: 'trufocus-crm-db',
+        consistency: 'strong',
+      });
+    }
+  } catch {}
+  return null;
+}
+
+async function readFromBlobsOrLocal(collectionName, docId) {
+  const key = `${collectionName}/${docId}`;
+  const store = getNetlifyBlobsStore();
+  if (store) {
+    try {
+      const val = await store.get(key, { type: 'json', consistency: 'strong' });
+      if (val !== null && val !== undefined) {
+        return val.data !== undefined ? val.data : val;
+      }
+    } catch {}
+  }
+  const localStore = readLocalFallbackStore();
+  const entry = localStore[collectionName]?.[docId];
+  if (entry !== undefined) {
+    return entry.data !== undefined ? entry.data : entry;
+  }
+  return null;
+}
+
+async function writeToBlobsOrLocal(collectionName, docId, recordData) {
+  const key = `${collectionName}/${docId}`;
+  const envelope = {
+    id: docId,
+    data: recordData,
+    updated_at: new Date().toISOString(),
+  };
+  let wroteBlobs = false;
+  const store = getNetlifyBlobsStore();
+  if (store) {
+    try {
+      await store.setJSON(key, envelope);
+      wroteBlobs = true;
+    } catch {}
+  }
+  const localStore = readLocalFallbackStore();
+  if (!localStore[collectionName]) localStore[collectionName] = {};
+  localStore[collectionName][docId] = envelope;
+  writeLocalFallbackStore(localStore);
+  return wroteBlobs || true;
+}
+
+async function listFromBlobsOrLocal(collectionName) {
+  const resultsMap = new Map();
+  const store = getNetlifyBlobsStore();
+  if (store) {
+    try {
+      const { blobs } = await store.list({ prefix: `${collectionName}/` });
+      if (Array.isArray(blobs)) {
+        await Promise.all(
+          blobs.map(async (b) => {
+            try {
+              const docId = b.key.slice(`${collectionName}/`.length);
+              const val = await store.get(b.key, { type: 'json', consistency: 'strong' });
+              if (val) {
+                const unwrapped =
+                  val.data !== undefined && val.data !== null && typeof val.data === 'object' && !Array.isArray(val.data)
+                    ? { id: docId || val.id, ...val.data }
+                    : { id: docId || val.id, ...val };
+                resultsMap.set(docId, unwrapped);
+              }
+            } catch {}
+          })
+        );
+      }
+    } catch {}
+  }
+  const localStore = readLocalFallbackStore();
+  const colMap = localStore[collectionName] || {};
+  for (const [docId, val] of Object.entries(colMap)) {
+    if (!resultsMap.has(docId) && val) {
+      const unwrapped =
+        val.data !== undefined && val.data !== null && typeof val.data === 'object' && !Array.isArray(val.data)
+          ? { id: docId || val.id, ...val.data }
+          : { id: docId || val.id, ...val };
+      resultsMap.set(docId, unwrapped);
+    }
+  }
+  return Array.from(resultsMap.values());
+}
+
+async function deleteFromBlobsOrLocal(collectionName, docId) {
+  const key = `${collectionName}/${docId}`;
+  const store = getNetlifyBlobsStore();
+  if (store) {
+    try {
+      await store.delete(key);
+    } catch {}
+  }
+  const localStore = readLocalFallbackStore();
+  if (localStore[collectionName]) {
+    delete localStore[collectionName][docId];
+    writeLocalFallbackStore(localStore);
+  }
+  return true;
+}
 
 function httpsJsonRequest(urlStr, method = 'GET', bodyObj = null, extraHeaders = {}) {
   return new Promise((resolve, reject) => {
@@ -115,61 +247,101 @@ function fromFirestoreDocument(docJson) {
 }
 
 async function readCloudDoc(collectionName, docId = 'main') {
-  const url = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/${encodeURIComponent(
-    collectionName
-  )}/${encodeURIComponent(docId)}`;
-  const res = await httpsJsonRequest(url, 'GET');
-  if (res.statusCode !== 200 || !res.json?.fields) return null;
-  const parsed = fromFirestoreDocument(res.json);
-  return parsed?.data !== undefined ? parsed.data : parsed;
+  // 1. Check primary Netlify Blobs / Local store first
+  const blobVal = await readFromBlobsOrLocal(collectionName, docId);
+  if (blobVal !== null && blobVal !== undefined) {
+    return blobVal;
+  }
+  // 2. Fallback to Firestore REST API
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/${encodeURIComponent(
+      collectionName
+    )}/${encodeURIComponent(docId)}`;
+    const res = await httpsJsonRequest(url, 'GET');
+    if (res.statusCode === 200 && res.json?.fields) {
+      const parsed = fromFirestoreDocument(res.json);
+      const data = parsed?.data !== undefined ? parsed.data : parsed;
+      if (data) {
+        await writeToBlobsOrLocal(collectionName, docId, data);
+      }
+      return data;
+    }
+  } catch {}
+  return null;
 }
 
 async function writeCloudDoc(collectionName, docId, recordData) {
-  const url = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/${encodeURIComponent(
-    collectionName
-  )}/${encodeURIComponent(docId)}`;
-  const envelope = {
-    id: docId,
-    data: recordData,
-    updated_at: new Date().toISOString(),
-  };
-  const fsDoc = {
-    fields: {
-      id: toFirestoreValue(envelope.id),
-      data: toFirestoreValue(envelope.data),
-      updated_at: toFirestoreValue(envelope.updated_at),
-    },
-  };
-  const res = await httpsJsonRequest(url, 'PATCH', fsDoc);
-  return res.statusCode === 200;
+  // 1. Always persist to Netlify Blobs + Local store (immune to Firestore 429 quota limits)
+  await writeToBlobsOrLocal(collectionName, docId, recordData);
+
+  // 2. Best-effort sync to Firestore REST API
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/${encodeURIComponent(
+      collectionName
+    )}/${encodeURIComponent(docId)}`;
+    const envelope = {
+      id: docId,
+      data: recordData,
+      updated_at: new Date().toISOString(),
+    };
+    const fsDoc = {
+      fields: {
+        id: toFirestoreValue(envelope.id),
+        data: toFirestoreValue(envelope.data),
+        updated_at: toFirestoreValue(envelope.updated_at),
+      },
+    };
+    await httpsJsonRequest(url, 'PATCH', fsDoc);
+  } catch {}
+  return true;
 }
 
 async function listCloudDocs(collectionName, pageSize = 300) {
-  const url = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/${encodeURIComponent(
-    collectionName
-  )}?pageSize=${pageSize}`;
-  const res = await httpsJsonRequest(url, 'GET');
-  if (res.statusCode !== 200 || !Array.isArray(res.json?.documents)) return [];
-  const results = [];
-  for (const docJson of res.json.documents) {
-    const docId = docJson.name ? docJson.name.split('/').pop() : undefined;
-    const parsed = fromFirestoreDocument(docJson);
-    if (!parsed) continue;
-    const unwrapped =
-      parsed.data !== undefined && parsed.data !== null && typeof parsed.data === 'object' && !Array.isArray(parsed.data)
-        ? { id: docId || parsed.id, ...parsed.data }
-        : { id: docId || parsed.id, ...parsed };
-    results.push(unwrapped);
+  const mergedMap = new Map();
+
+  // 1. Load from Netlify Blobs / Local store
+  const blobItems = await listFromBlobsOrLocal(collectionName);
+  for (const item of blobItems) {
+    if (item && item.id) {
+      mergedMap.set(item.id, item);
+    }
   }
-  return results;
+
+  // 2. Also merge from Firestore REST if within quota
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/${encodeURIComponent(
+      collectionName
+    )}?pageSize=${pageSize}`;
+    const res = await httpsJsonRequest(url, 'GET');
+    if (res.statusCode === 200 && Array.isArray(res.json?.documents)) {
+      for (const docJson of res.json.documents) {
+        const docId = docJson.name ? docJson.name.split('/').pop() : undefined;
+        const parsed = fromFirestoreDocument(docJson);
+        if (!parsed) continue;
+        const unwrapped =
+          parsed.data !== undefined && parsed.data !== null && typeof parsed.data === 'object' && !Array.isArray(parsed.data)
+            ? { id: docId || parsed.id, ...parsed.data }
+            : { id: docId || parsed.id, ...parsed };
+        const key = unwrapped.id || docId;
+        if (key && !mergedMap.has(key)) {
+          mergedMap.set(key, unwrapped);
+        }
+      }
+    }
+  } catch {}
+
+  return Array.from(mergedMap.values());
 }
 
 async function deleteCloudDoc(collectionName, docId) {
-  const url = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/${encodeURIComponent(
-    collectionName
-  )}/${encodeURIComponent(docId)}`;
-  const res = await httpsJsonRequest(url, 'DELETE');
-  return res.statusCode === 200 || res.statusCode === 404;
+  await deleteFromBlobsOrLocal(collectionName, docId);
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/${encodeURIComponent(
+      collectionName
+    )}/${encodeURIComponent(docId)}`;
+    await httpsJsonRequest(url, 'DELETE');
+  } catch {}
+  return true;
 }
 
 module.exports = {
@@ -183,5 +355,3 @@ module.exports = {
   listCloudDocs,
   deleteCloudDoc,
 };
-
-

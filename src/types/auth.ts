@@ -1,3 +1,11 @@
+import type {
+  EmployeeWorkspaceType,
+  DataVisibilityScope,
+  PermissionTemplateId,
+  EmployeeActionPermissionsMap,
+  CrmModuleId,
+} from './teamAccess'
+
 /**
  * Authentication-related TypeScript types.
  */
@@ -20,6 +28,9 @@ export interface Profile {
   avatar_url: string | null
   role: UserRole
   workspace_role?: string
+  workspace_type?: EmployeeWorkspaceType
+  department?: string
+  designation?: string
   employment_type?: string
   specializations?: string[]
   role_id?: string
@@ -27,6 +38,11 @@ export interface Profile {
   system_role?: string
   job_roles?: string[]
   module_access?: Record<string, boolean>
+  permission_template?: PermissionTemplateId
+  action_permissions?: EmployeeActionPermissionsMap
+  data_visibility_scope?: DataVisibilityScope
+  module_data_scopes?: Partial<Record<CrmModuleId, DataVisibilityScope>>
+  force_password_change?: boolean
   company: string | null
   phone: string | null
   is_active: boolean

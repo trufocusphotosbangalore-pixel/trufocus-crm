@@ -1,20 +1,27 @@
-import { useState, useEffect } from 'react'
-import type { CrmModuleId, RolePermissionConfig } from '@/types/teamAccess'
+import { useState, useEffect, useCallback } from 'react'
+import type { CrmModuleId, PermissionActionKey, RolePermissionConfig } from '@/types/teamAccess'
 import {
   loadAllRoleConfigs,
   getActiveRoleId,
   setActiveRoleId,
+  canAccessModule as checkCanAccessModule,
+  hasPermission as checkHasPermission,
+  getEmployeeDataScope,
+  filterRecordsByDataScope,
+  getActiveSessionUser,
 } from '@/services/permissionService'
 import { useRealtimeSync } from './useRealtimeSync'
 
 export function useTeamPermissions() {
   const [activeRoleId, setActiveRoleIdState] = useState<string>(getActiveRoleId())
   const [roles, setRoles] = useState<RolePermissionConfig[]>(loadAllRoleConfigs())
+  const [, setTick] = useState(0)
 
-  const refreshPermissions = () => {
+  const refreshPermissions = useCallback(() => {
     setActiveRoleIdState(getActiveRoleId())
     setRoles(loadAllRoleConfigs())
-  }
+    setTick((prev) => prev + 1)
+  }, [])
 
   useRealtimeSync(refreshPermissions)
 
@@ -22,11 +29,13 @@ export function useTeamPermissions() {
     const handleStorageChange = () => refreshPermissions()
     window.addEventListener('storage', handleStorageChange)
     window.addEventListener('trufocus_permissions_updated', handleStorageChange)
+    window.addEventListener('trufocus_employee_updated', handleStorageChange)
     return () => {
       window.removeEventListener('storage', handleStorageChange)
       window.removeEventListener('trufocus_permissions_updated', handleStorageChange)
+      window.removeEventListener('trufocus_employee_updated', handleStorageChange)
     }
-  }, [])
+  }, [refreshPermissions])
 
   const activeRoleConfig =
     roles.find((r) => r.role_id === activeRoleId) ||
@@ -40,29 +49,15 @@ export function useTeamPermissions() {
 
   const hasPermission = (
     module: CrmModuleId,
-    action: 'view' | 'create' | 'edit' | 'delete' | 'approve' | 'export_share' = 'view'
+    action: PermissionActionKey = 'view'
   ): boolean => {
-    const roleId = activeRoleId || activeRoleConfig?.role_id || 'owner'
-
-    // Owner role always has full unrestricted access
-    if (roleId === 'owner') {
-      return true
-    }
-
-    // RULE 3: Delete permissions are strictly reserved for Owner and Administrator
-    if (action === 'delete') {
-      return roleId === 'owner' || roleId === 'administrator'
-    }
-
-    if (!activeRoleConfig?.modules?.[module]) {
-      return false
-    }
-
-    return Boolean(activeRoleConfig.modules[module][action])
+    const sessionUser = getActiveSessionUser()
+    return checkHasPermission(module, action, sessionUser || activeRoleId)
   }
 
   const canAccessModule = (module: CrmModuleId): boolean => {
-    return hasPermission(module, 'view')
+    const sessionUser = getActiveSessionUser()
+    return checkCanAccessModule(module, sessionUser || activeRoleId)
   }
 
   return {
@@ -72,6 +67,8 @@ export function useTeamPermissions() {
     setTestRole,
     hasPermission,
     canAccessModule,
+    getEmployeeDataScope,
+    filterRecordsByDataScope,
     refreshPermissions,
   }
 }

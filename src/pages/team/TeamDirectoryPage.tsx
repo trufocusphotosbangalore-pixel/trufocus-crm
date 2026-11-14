@@ -1,8 +1,21 @@
 import { useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  Users, Plus, Search, ShieldCheck, Download,
-  UserCheck, UserX, Trash2, Phone, Copy, Check, Eye, Pencil,
+  Users,
+  Plus,
+  Search,
+  ShieldCheck,
+  Download,
+  UserCheck,
+  UserX,
+  Trash2,
+  Phone,
+  Copy,
+  Check,
+  Eye,
+  Pencil,
+  Camera,
+  Building2,
 } from 'lucide-react'
 import { cn } from '@/utils/cn'
 import {
@@ -14,11 +27,17 @@ import {
 import { getWorkRolesForEmployee } from '@/services/employeeWorkRolesService'
 import { getStaffPortalRecord } from '@/services/crewAuthService'
 import { getTeamMemberFromAccount } from '@/services/teamStore'
+import {
+  CRM_MODULE_REGISTRY,
+  DATA_VISIBILITY_SCOPE_LABELS,
+  inferWorkspaceTypeForEmployee,
+} from '@/services/permissionService'
 import type { TeamMember } from '@/types/team'
 import { AddTeamMemberWizardModal } from '@/components/team/AddTeamMemberWizardModal'
 import { AddEditTeamMemberModal } from '@/components/team/AddEditTeamMemberModal'
 import { TeamMemberProfileDrawer } from '@/components/team/TeamMemberProfileDrawer'
 import { ShareStaffPortalModal } from '@/components/team/ShareStaffPortalModal'
+import { ManageEmployeePermissionsModal } from '@/components/team/ManageEmployeePermissionsModal'
 import { toast } from 'react-hot-toast'
 
 export default function TeamDirectoryPage() {
@@ -31,9 +50,11 @@ export default function TeamDirectoryPage() {
   // View & Edit Modal States
   const [selectedViewMember, setSelectedViewMember] = useState<TeamMember | null>(null)
   const [selectedEditMember, setSelectedEditMember] = useState<TeamMember | null>(null)
+  const [permissionsModalEmp, setPermissionsModalEmp] = useState<UserAccount | null>(null)
 
   // Filters & Search
   const [search, setSearch] = useState('')
+  const [workspaceFilter, setWorkspaceFilter] = useState<string>('all')
   const [typeFilter, setTypeFilter] = useState<string>('all')
   const [statusFilter, setStatusFilter] = useState<string>('all')
   const [roleFilter, setRoleFilter] = useState<string>('all')
@@ -52,6 +73,11 @@ export default function TeamDirectoryPage() {
         const match = data.find((e) => e.id === prev.id || e.employee_id === prev.employee_id)
         return match ? getTeamMemberFromAccount(match) : prev
       })
+      setPermissionsModalEmp((prev) => {
+        if (!prev) return null
+        const match = data.find((e) => e.id === prev.id || e.employee_id === prev.employee_id)
+        return match || prev
+      })
     } catch (e) {
       console.error('[TeamDirectoryPage] Error loading team data:', e)
     }
@@ -63,21 +89,33 @@ export default function TeamDirectoryPage() {
     const handleSync = () => loadData()
     window.addEventListener('trufocus_employee_updated', handleSync)
     window.addEventListener('trufocus_employee_work_roles_updated', handleSync)
+    window.addEventListener('trufocus_permissions_updated', handleSync)
     return () => {
       window.removeEventListener('trufocus_employee_updated', handleSync)
       window.removeEventListener('trufocus_employee_work_roles_updated', handleSync)
+      window.removeEventListener('trufocus_permissions_updated', handleSync)
     }
   }, [])
 
   // KPI Metrics Calculation
   const stats = useMemo(() => {
     const total = employees.length
-    const active = employees.filter((e) => e.account_status === 'active' || e.is_active !== false).length
-    const inHouse = employees.filter((e) => (e.employment_type || e.team_type) === 'in_house').length
-    const freelancers = employees.filter((e) => (e.employment_type || e.team_type) === 'freelancer' || (e.employment_type || e.team_type) === 'vendor').length
-    const managers = employees.filter((e) => (e.system_role || '').toLowerCase() === 'admin' || (e.workspace_role || '').toLowerCase() === 'manager' || (e.workspace_role || '').toLowerCase() === 'owner').length
+    const active = employees.filter(
+      (e) => e.account_status === 'active' || e.is_active !== false
+    ).length
+    const crmStaff = employees.filter(
+      (e) => (e.workspace_type || inferWorkspaceTypeForEmployee(e)) === 'crm_operations'
+    ).length
+    const productionCrew = employees.filter(
+      (e) => (e.workspace_type || inferWorkspaceTypeForEmployee(e)) === 'production_crew'
+    ).length
+    const freelancers = employees.filter(
+      (e) =>
+        (e.employment_type || e.team_type) === 'freelancer' ||
+        (e.employment_type || e.team_type) === 'vendor'
+    ).length
 
-    return { total, active, inHouse, freelancers, managers }
+    return { total, active, crmStaff, productionCrew, freelancers }
   }, [employees])
 
   // Filtered & Sorted Employees
@@ -90,7 +128,15 @@ export default function TeamDirectoryPage() {
         const mobile = (e.mobile || e.mobile_number || '').toLowerCase()
         const empId = (e.employee_id || '').toLowerCase()
 
-        const matchesSearch = !search || name.includes(q) || email.includes(q) || mobile.includes(q) || empId.includes(q)
+        const matchesSearch =
+          !search ||
+          name.includes(q) ||
+          email.includes(q) ||
+          mobile.includes(q) ||
+          empId.includes(q)
+
+        const wsType = e.workspace_type || inferWorkspaceTypeForEmployee(e)
+        const matchesWorkspace = workspaceFilter === 'all' || wsType === workspaceFilter
 
         const empType = e.employment_type || e.team_type || 'in_house'
         const matchesType = typeFilter === 'all' || empType === typeFilter
@@ -101,25 +147,39 @@ export default function TeamDirectoryPage() {
         const wsRole = e.workspace_role || e.role_id || 'staff'
         const matchesRole = roleFilter === 'all' || wsRole === roleFilter
 
-        return matchesSearch && matchesType && matchesStatus && matchesRole
+        return (
+          matchesSearch && matchesWorkspace && matchesType && matchesStatus && matchesRole
+        )
       })
       .sort((a, b) => {
         if (sortBy === 'name') {
-          return (a.employee_name || a.full_name || '').localeCompare(b.employee_name || b.full_name || '')
+          return (a.employee_name || a.full_name || '').localeCompare(
+            b.employee_name || b.full_name || ''
+          )
         }
         if (sortBy === 'role') {
-          return (a.role_name || a.workspace_role || '').localeCompare(b.role_name || b.workspace_role || '')
+          return (a.role_name || a.workspace_role || '').localeCompare(
+            b.role_name || b.workspace_role || ''
+          )
         }
         return new Date(b.created_at || '').getTime() - new Date(a.created_at || '').getTime()
       })
-  }, [employees, search, typeFilter, statusFilter, roleFilter, sortBy])
+  }, [employees, search, workspaceFilter, typeFilter, statusFilter, roleFilter, sortBy])
 
   // CSV Export
   const handleExportCSV = () => {
-    const headers = ['Employee ID,Full Name,Email,Mobile,Type,Workspace Role,System Role,Status,Created At']
+    const headers = [
+      'Employee ID,Full Name,Email,Mobile,Workspace Type,Designation,Employment Type,Status,Created At',
+    ]
     const rows = filteredEmployees.map(
       (e) =>
-        `"${e.employee_id || ''}","${e.employee_name || e.full_name || ''}","${e.email || ''}","${e.mobile || ''}","${e.employment_type || 'in_house'}","${e.workspace_role || 'staff'}","${e.system_role || 'staff'}","${e.account_status || 'active'}","${e.created_at || ''}"`
+        `"${e.employee_id || ''}","${e.employee_name || e.full_name || ''}","${e.email || ''}","${
+          e.mobile || ''
+        }","${e.workspace_type || inferWorkspaceTypeForEmployee(e)}","${
+          e.designation || e.role_name || e.workspace_role || 'Staff'
+        }","${e.employment_type || 'in_house'}","${e.account_status || 'active'}","${
+          e.created_at || ''
+        }"`
     )
     const csvContent = 'data:text/csv;charset=utf-8,' + [headers, ...rows].join('\n')
     const encodedUri = encodeURI(csvContent)
@@ -133,7 +193,14 @@ export default function TeamDirectoryPage() {
   }
 
   const handleShareLoginDetails = (emp: UserAccount) => {
-    const text = `🔑 Trufocus CRM Credentials:\nEmail: ${emp.email}\nTemp Password: ${emp.plain_temp_password || '[Contact Administrator for Temporary Password]'}\nLogin URL: ${window.location.origin}/login`
+    const wsType = emp.workspace_type || inferWorkspaceTypeForEmployee(emp)
+    const portalRec = getStaffPortalRecord(emp.id)
+    const text =
+      wsType === 'production_crew'
+        ? `📸 Trufocus Crew Portal Credentials:\nMobile / Email: ${emp.mobile || emp.email}\n4-Digit PIN: ${
+            portalRec.active_pin || '8622'
+          }\nLogin URL: ${window.location.origin}/crew/login`
+        : `🔑 Trufocus CRM Credentials:\nEmail: ${emp.email}\nLogin URL: ${window.location.origin}/login`
     navigator.clipboard.writeText(text)
     setCopiedId(emp.id)
     setTimeout(() => setCopiedId(null), 2000)
@@ -141,15 +208,23 @@ export default function TeamDirectoryPage() {
   }
 
   const handleDeactivate = async (emp: UserAccount) => {
+    if (emp.id === 'OWNER-001' || emp.workspace_role === 'owner') {
+      toast.error('Owner account cannot be deactivated.')
+      return
+    }
     const newStatus = emp.account_status === 'active' ? 'inactive' : 'active'
-    await updateEmployeeInCloud(emp.id, { account_status: newStatus })
+    await updateEmployeeInCloud(emp.id, { account_status: newStatus }, 'Owner')
     toast.success(`Updated status to ${newStatus} for ${emp.employee_name || emp.full_name}`)
     loadData()
   }
 
   const handleDelete = async (emp: UserAccount) => {
+    if (emp.id === 'OWNER-001' || emp.workspace_role === 'owner') {
+      toast.error('Owner account cannot be deleted.')
+      return
+    }
     if (window.confirm(`Are you sure you want to delete ${emp.employee_name || emp.full_name}?`)) {
-      await deleteEmployeeFromCloud(emp.id)
+      await deleteEmployeeFromCloud(emp.id, 'Owner')
       toast.success(`Deleted ${emp.employee_name || emp.full_name}`)
       loadData()
     }
@@ -185,10 +260,12 @@ export default function TeamDirectoryPage() {
                 <span className="font-mono font-bold text-[#5B3FD9] bg-[#5B3FD9]/10 px-2.5 py-1 rounded-md text-xs">
                   TEAM MANAGEMENT
                 </span>
-                <h1 className="ui-page-title text-[32px] font-extrabold text-[#111827]">Team Directory</h1>
+                <h1 className="ui-page-title text-[32px] font-extrabold text-[#111827]">
+                  Team Directory
+                </h1>
               </div>
               <p className="ui-small-label text-[13px] text-gray-500 mt-1">
-                Manage in-house staff, freelancers, roles, dashboard logins, and permission assignments.
+                Manage CRM Operations Staff, Production Crew, custom module permissions, action privileges, and record visibility scopes.
               </p>
             </div>
           </div>
@@ -199,7 +276,7 @@ export default function TeamDirectoryPage() {
               onClick={() => navigate('/team/roles')}
               className="ui-button-text text-[15px] px-4 py-2.5 rounded-xl border border-gray-200 bg-gray-50 hover:bg-gray-100 text-gray-700 flex items-center gap-2 cursor-pointer font-bold"
             >
-              <ShieldCheck size={16} /> Roles & Access
+              <ShieldCheck size={16} /> Roles &amp; Access
             </button>
 
             <button
@@ -222,33 +299,51 @@ export default function TeamDirectoryPage() {
       {/* ─── Summary Cards Grid ─── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         <div className="bg-white rounded-2xl border border-[#E5E7EB] p-5 shadow-xs">
-          <span className="ui-small-label text-gray-400 font-bold uppercase tracking-wider block text-[11px] mb-1">Total Team</span>
+          <span className="ui-small-label text-gray-400 font-bold uppercase tracking-wider block text-[11px] mb-1">
+            Total Team
+          </span>
           <span className="font-mono text-2xl font-extrabold text-[#111827]">{stats.total}</span>
           <span className="text-xs text-gray-500 block mt-1">Configured Accounts</span>
         </div>
 
         <div className="bg-white rounded-2xl border border-emerald-200 bg-emerald-50/20 p-5 shadow-xs">
-          <span className="ui-small-label text-emerald-700 font-bold uppercase tracking-wider block text-[11px] mb-1">Active Staff</span>
-          <span className="font-mono text-2xl font-extrabold text-emerald-700">{stats.active}</span>
+          <span className="ui-small-label text-emerald-700 font-bold uppercase tracking-wider block text-[11px] mb-1">
+            Active Staff
+          </span>
+          <span className="font-mono text-2xl font-extrabold text-emerald-700">
+            {stats.active}
+          </span>
           <span className="text-xs text-emerald-600 block mt-1">Active Status</span>
         </div>
 
-        <div className="bg-white rounded-2xl border border-blue-200 bg-blue-50/20 p-5 shadow-xs">
-          <span className="ui-small-label text-blue-700 font-bold uppercase tracking-wider block text-[11px] mb-1">In-House Staff</span>
-          <span className="font-mono text-2xl font-extrabold text-blue-700">{stats.inHouse}</span>
-          <span className="text-xs text-blue-600 block mt-1">Fixed Payroll / Salary</span>
+        <div className="bg-white rounded-2xl border border-purple-200 bg-purple-50/20 p-5 shadow-xs">
+          <span className="ui-small-label text-purple-700 font-bold uppercase tracking-wider block text-[11px] mb-1">
+            CRM Operations Staff
+          </span>
+          <span className="font-mono text-2xl font-extrabold text-[#5B3FD9]">
+            {stats.crmStaff}
+          </span>
+          <span className="text-xs text-purple-600 block mt-1">Custom CRM Module Access</span>
         </div>
 
-        <div className="bg-white rounded-2xl border border-purple-200 bg-purple-50/20 p-5 shadow-xs">
-          <span className="ui-small-label text-purple-700 font-bold uppercase tracking-wider block text-[11px] mb-1">Freelancers</span>
-          <span className="font-mono text-2xl font-extrabold text-[#5B3FD9]">{stats.freelancers}</span>
-          <span className="text-xs text-purple-600 block mt-1">Per Project / Shoot</span>
+        <div className="bg-white rounded-2xl border border-blue-200 bg-blue-50/20 p-5 shadow-xs">
+          <span className="ui-small-label text-blue-700 font-bold uppercase tracking-wider block text-[11px] mb-1">
+            Production Crew
+          </span>
+          <span className="font-mono text-2xl font-extrabold text-blue-700">
+            {stats.productionCrew}
+          </span>
+          <span className="text-xs text-blue-600 block mt-1">Crew Portal Workspace</span>
         </div>
 
         <div className="bg-white rounded-2xl border border-amber-200 bg-amber-50/20 p-5 shadow-xs">
-          <span className="ui-small-label text-amber-700 font-bold uppercase tracking-wider block text-[11px] mb-1">Managers & Admins</span>
-          <span className="font-mono text-2xl font-extrabold text-amber-700">{stats.managers}</span>
-          <span className="text-xs text-amber-600 block mt-1">Full System Access</span>
+          <span className="ui-small-label text-amber-700 font-bold uppercase tracking-wider block text-[11px] mb-1">
+            Freelancers &amp; Vendors
+          </span>
+          <span className="font-mono text-2xl font-extrabold text-amber-700">
+            {stats.freelancers}
+          </span>
+          <span className="text-xs text-amber-600 block mt-1">Per Project / Shoot</span>
         </div>
       </div>
 
@@ -268,6 +363,16 @@ export default function TeamDirectoryPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          <select
+            value={workspaceFilter}
+            onChange={(e) => setWorkspaceFilter(e.target.value)}
+            className="h-10 px-3 rounded-xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-800 focus:outline-none"
+          >
+            <option value="all">All Workspace Types</option>
+            <option value="crm_operations">CRM Operations Staff</option>
+            <option value="production_crew">Production Crew Portal</option>
+          </select>
+
           <select
             value={typeFilter}
             onChange={(e) => setTypeFilter(e.target.value)}
@@ -296,10 +401,13 @@ export default function TeamDirectoryPage() {
             <option value="all">All Roles</option>
             <option value="owner">Studio Owner</option>
             <option value="administrator">Administrator</option>
-            <option value="manager">Studio Manager</option>
+            <option value="manager">Manager</option>
+            <option value="sales_executive">Sales Executive</option>
+            <option value="client_manager">Client Coordinator</option>
+            <option value="accountant">Accountant</option>
             <option value="photographer">Photographer</option>
             <option value="videographer">Videographer</option>
-            <option value="editor">Editor</option>
+            <option value="video_editor">Editor</option>
           </select>
 
           <select
@@ -320,29 +428,65 @@ export default function TeamDirectoryPage() {
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-gray-50/80 border-b border-[#E5E7EB]">
-                <th className="p-4 text-xs font-bold text-[#475569] uppercase tracking-wider">Employee</th>
-                <th className="p-4 text-xs font-bold text-[#475569] uppercase tracking-wider">Contact</th>
-                <th className="p-4 text-xs font-bold text-[#475569] uppercase tracking-wider">Type</th>
-                <th className="p-4 text-xs font-bold text-[#475569] uppercase tracking-wider">Staff Portal</th>
-                <th className="p-4 text-xs font-bold text-[#475569] uppercase tracking-wider">Workspace Role</th>
-                <th className="p-4 text-xs font-bold text-[#475569] uppercase tracking-wider">Assigned Work Roles</th>
-                <th className="p-4 text-xs font-bold text-[#475569] uppercase tracking-wider text-right">Actions</th>
+                <th className="p-4 text-xs font-bold text-[#475569] uppercase tracking-wider">
+                  Employee
+                </th>
+                <th className="p-4 text-xs font-bold text-[#475569] uppercase tracking-wider">
+                  Contact
+                </th>
+                <th className="p-4 text-xs font-bold text-[#475569] uppercase tracking-wider">
+                  Workspace &amp; Login
+                </th>
+                <th className="p-4 text-xs font-bold text-[#475569] uppercase tracking-wider">
+                  Module Access &amp; Scope
+                </th>
+                <th className="p-4 text-xs font-bold text-[#475569] uppercase tracking-wider">
+                  Designation &amp; Type
+                </th>
+                <th className="p-4 text-xs font-bold text-[#475569] uppercase tracking-wider">
+                  Assigned Work Roles
+                </th>
+                <th className="p-4 text-xs font-bold text-[#475569] uppercase tracking-wider text-right">
+                  Actions
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100 text-xs">
               {filteredEmployees.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="p-8 text-center text-gray-400 font-medium">
-                    No team members found matching search & filter parameters.
+                    No team members found matching search &amp; filter parameters.
                   </td>
                 </tr>
               ) : (
                 filteredEmployees.map((emp) => {
-                  const empName = emp.employee_name || emp.full_name || emp.username || 'Staff Member'
+                  const empName =
+                    emp.employee_name || emp.full_name || emp.username || 'Staff Member'
                   const empType = emp.employment_type || emp.team_type || 'in_house'
                   const isActive = emp.account_status === 'active' || emp.is_active !== false
                   const assignedWorkRoles = getWorkRolesForEmployee(emp.id)
                   const portalRec = getStaffPortalRecord(emp.id)
+                  const wsType = emp.workspace_type || inferWorkspaceTypeForEmployee(emp)
+                  const isOwnerRow =
+                    emp.id === 'OWNER-001' ||
+                    emp.workspace_role === 'owner' ||
+                    emp.role_id === 'owner'
+
+                  const enabledModuleCount = isOwnerRow
+                    ? CRM_MODULE_REGISTRY.length
+                    : wsType === 'production_crew'
+                    ? 0
+                    : CRM_MODULE_REGISTRY.filter(
+                        (m) =>
+                          emp.action_permissions?.[m.id]?.view ||
+                          (emp.module_access as any)?.[m.id] === true
+                      ).length
+
+                  const scopeLabel = isOwnerRow
+                    ? 'All Company Records'
+                    : DATA_VISIBILITY_SCOPE_LABELS[
+                        emp.data_visibility_scope || 'assigned_records'
+                      ]?.label || 'Assigned Records Only'
 
                   return (
                     <tr key={emp.id} className="hover:bg-gray-50/60 transition-colors">
@@ -352,8 +496,17 @@ export default function TeamDirectoryPage() {
                             {empName.charAt(0)}
                           </div>
                           <div>
-                            <span className="block font-bold text-gray-900 text-sm">{empName}</span>
-                            <span className="font-mono text-[11px] text-gray-400">{emp.employee_id || 'EMP-1001'}</span>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-bold text-gray-900 text-sm">{empName}</span>
+                              {!isActive && (
+                                <span className="px-1.5 py-0.5 rounded bg-red-50 text-red-700 border border-red-200 text-[9px] font-extrabold uppercase">
+                                  Inactive
+                                </span>
+                              )}
+                            </div>
+                            <span className="font-mono text-[11px] text-gray-400">
+                              {emp.employee_id || 'EMP-1001'}
+                            </span>
                           </div>
                         </div>
                       </td>
@@ -367,54 +520,118 @@ export default function TeamDirectoryPage() {
                         </div>
                       </td>
 
+                      {/* Workspace Type & Login Status */}
                       <td className="p-4">
-                        <span
-                          className={cn(
-                            'px-2.5 py-1 rounded-md text-[11px] font-bold border',
-                            empType === 'freelancer'
-                              ? 'bg-purple-50 text-purple-700 border-purple-200'
-                              : 'bg-blue-50 text-blue-700 border-blue-200'
+                        <div className="space-y-1.5">
+                          {wsType === 'production_crew' ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 font-extrabold text-[10px]">
+                              <Camera size={11} /> Production Crew
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-purple-50 text-[#5B3FD9] border border-purple-200 font-extrabold text-[10px]">
+                              <Building2 size={11} /> CRM Operations
+                            </span>
                           )}
-                        >
-                          {empType === 'freelancer' ? 'Freelancer' : 'In-House'}
-                        </span>
-                      </td>
 
-                      {/* Staff Portal Management Column */}
-                      <td className="p-4">
-                        <div className="space-y-1">
-                          <span
-                            className={cn(
-                              'px-2 py-0.5 rounded text-[10px] font-extrabold border inline-block cursor-pointer',
-                              portalRec.portal_enabled
-                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                : 'bg-gray-100 text-gray-500 border-gray-200'
+                          <div className="flex items-center gap-1.5">
+                            {wsType === 'production_crew' ? (
+                              <button
+                                type="button"
+                                onClick={() => setShareModalEmp(emp)}
+                                className={cn(
+                                  'px-2 py-0.5 rounded text-[10px] font-bold border cursor-pointer',
+                                  portalRec.portal_enabled
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : 'bg-gray-100 text-gray-500 border-gray-200'
+                                )}
+                              >
+                                {portalRec.portal_enabled
+                                  ? `Crew PIN: ${portalRec.active_pin}`
+                                  : 'Crew Portal Disabled'}
+                              </button>
+                            ) : (
+                              <span
+                                className={cn(
+                                  'px-2 py-0.5 rounded text-[10px] font-bold border',
+                                  emp.login_enabled !== false && isActive
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : 'bg-gray-100 text-gray-500 border-gray-200'
+                                )}
+                              >
+                                {emp.login_enabled !== false && isActive
+                                  ? 'CRM Login Enabled'
+                                  : 'No CRM Login'}
+                              </span>
                             )}
-                            onClick={() => setShareModalEmp(emp)}
-                          >
-                            {portalRec.portal_enabled ? 'Portal Enabled' : 'Portal Disabled'}
-                          </span>
-                          <div className="flex items-center gap-1.5 pt-0.5">
-                            <button
-                              type="button"
-                              onClick={() => setShareModalEmp(emp)}
-                              className="text-[11px] font-extrabold text-[#5B3FD9] hover:underline cursor-pointer"
-                            >
-                              Staff Portal & Sharing
-                            </button>
                           </div>
                         </div>
                       </td>
 
-                      <td className="p-4 font-bold text-gray-800">
-                        <span className="px-2.5 py-1 rounded-md bg-gray-100 border border-gray-200 text-gray-800 font-extrabold text-[11px] capitalize">
-                          {emp.workspace_role || emp.role_name || 'Staff'}
-                        </span>
+                      {/* Module Access & Data Scope */}
+                      <td className="p-4">
+                        <div className="space-y-1">
+                          {wsType === 'production_crew' ? (
+                            <div className="space-y-1">
+                              <span className="text-[11px] font-bold text-blue-700 block">
+                                Crew Portal Workspace
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setPermissionsModalEmp(emp)}
+                                className="text-[10px] font-extrabold text-[#5B3FD9] hover:underline cursor-pointer"
+                              >
+                                Switch Workspace / Manage Access
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="space-y-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="px-2 py-0.5 rounded bg-purple-50 text-[#5B3FD9] border border-purple-200 font-extrabold text-[10px]">
+                                  {isOwnerRow
+                                    ? 'All 15 CRM Modules (Owner)'
+                                    : `${enabledModuleCount} / ${CRM_MODULE_REGISTRY.length} CRM Modules`}
+                                </span>
+                              </div>
+                              <span className="block text-[10px] text-gray-500 font-semibold">
+                                Scope: {scopeLabel}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setPermissionsModalEmp(emp)}
+                                className="text-[11px] font-extrabold text-[#5B3FD9] hover:underline flex items-center gap-1 cursor-pointer"
+                              >
+                                <ShieldCheck size={12} /> Edit Permissions
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </td>
+
+                      <td className="p-4">
+                        <div className="space-y-1">
+                          <span className="px-2.5 py-0.5 rounded-md bg-gray-100 border border-gray-200 text-gray-800 font-extrabold text-[11px] capitalize inline-block">
+                            {emp.designation || emp.role_name || emp.workspace_role || 'Staff'}
+                          </span>
+                          <div>
+                            <span
+                              className={cn(
+                                'px-2 py-0.5 rounded text-[10px] font-bold border inline-block',
+                                empType === 'freelancer'
+                                  ? 'bg-purple-50 text-purple-700 border-purple-200'
+                                  : 'bg-blue-50 text-blue-700 border-blue-200'
+                              )}
+                            >
+                              {empType === 'freelancer' ? 'Freelancer' : 'In-House'}
+                            </span>
+                          </div>
+                        </div>
                       </td>
 
                       <td className="p-4">
                         {assignedWorkRoles.length === 0 ? (
-                          <span className="text-gray-400 italic text-[11px]">No work roles assigned</span>
+                          <span className="text-gray-400 italic text-[11px]">
+                            No work roles assigned
+                          </span>
                         ) : (
                           <div className="flex flex-wrap gap-1 max-w-xs">
                             {assignedWorkRoles.map((wr) => (
@@ -431,6 +648,14 @@ export default function TeamDirectoryPage() {
 
                       <td className="p-4 text-right">
                         <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            onClick={() => setPermissionsModalEmp(emp)}
+                            title="Manage Access & Custom Permissions"
+                            className="p-1.5 rounded-lg border border-purple-200 bg-purple-50 hover:bg-purple-100 text-[#5B3FD9] transition-colors cursor-pointer"
+                          >
+                            <ShieldCheck size={14} />
+                          </button>
+
                           <button
                             onClick={() => {
                               const tm = getTeamMemberFromAccount(emp)
@@ -458,7 +683,11 @@ export default function TeamDirectoryPage() {
                             title="Copy Login Credentials"
                             className="p-1.5 rounded-lg border border-gray-200 hover:bg-gray-100 text-gray-600 transition-colors cursor-pointer"
                           >
-                            {copiedId === emp.id ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
+                            {copiedId === emp.id ? (
+                              <Check size={14} className="text-emerald-600" />
+                            ) : (
+                              <Copy size={14} />
+                            )}
                           </button>
 
                           <button
@@ -466,7 +695,11 @@ export default function TeamDirectoryPage() {
                             title={isActive ? 'Deactivate Account' : 'Activate Account'}
                             className="p-1.5 rounded-lg border border-gray-200 hover:bg-gray-100 text-gray-600 transition-colors cursor-pointer"
                           >
-                            {isActive ? <UserX size={14} className="text-amber-600" /> : <UserCheck size={14} className="text-emerald-600" />}
+                            {isActive ? (
+                              <UserX size={14} className="text-amber-600" />
+                            ) : (
+                              <UserCheck size={14} className="text-emerald-600" />
+                            )}
                           </button>
 
                           <button
@@ -486,6 +719,18 @@ export default function TeamDirectoryPage() {
           </table>
         </div>
       </div>
+
+      {permissionsModalEmp && (
+        <ManageEmployeePermissionsModal
+          isOpen={!!permissionsModalEmp}
+          employee={permissionsModalEmp}
+          onClose={() => setPermissionsModalEmp(null)}
+          onSaved={() => {
+            setPermissionsModalEmp(null)
+            loadData()
+          }}
+        />
+      )}
 
       {shareModalEmp && (
         <ShareStaffPortalModal

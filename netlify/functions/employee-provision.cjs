@@ -39,21 +39,24 @@ function generateCryptoTempPassword() {
 }
 
 async function writeProfileDoc(docId, profileRecord) {
-  const url = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/profiles/${encodeURIComponent(
-    docId
-  )}`;
-  const fields = {
-    id: toFirestoreValue(docId),
-    data: toFirestoreValue(profileRecord),
-    updated_at: toFirestoreValue(new Date().toISOString()),
-  };
-  for (const [k, v] of Object.entries(profileRecord)) {
-    if (v !== undefined) {
-      fields[k] = toFirestoreValue(v);
+  await writeCloudDoc('profiles', docId, profileRecord);
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/profiles/${encodeURIComponent(
+      docId
+    )}`;
+    const fields = {
+      id: toFirestoreValue(docId),
+      data: toFirestoreValue(profileRecord),
+      updated_at: toFirestoreValue(new Date().toISOString()),
+    };
+    for (const [k, v] of Object.entries(profileRecord)) {
+      if (v !== undefined) {
+        fields[k] = toFirestoreValue(v);
+      }
     }
-  }
-  const res = await httpsJsonRequest(url, 'PATCH', { fields });
-  return res.statusCode === 200;
+    await httpsJsonRequest(url, 'PATCH', { fields });
+  } catch {}
+  return true;
 }
 
 exports.handler = async (event) => {
@@ -193,6 +196,185 @@ exports.handler = async (event) => {
           authenticated: true,
           auth_user_id: matched.auth_user_id || matched.id,
           employee: { ...matched, password_hash: undefined, plain_temp_password: undefined },
+        }),
+      };
+    }
+
+    if (queryAction === 'check-access') {
+      const targetEmail = (body.email || '').trim().toLowerCase();
+      const targetId = body.employeeId || body.userId || '';
+      const mod = body.module || 'dashboard';
+      const act = body.action || 'view';
+
+      if (targetEmail === 'owner@trufocusphotos.com' || targetId === 'OWNER-001' || targetId === 'usr_master_admin') {
+        return {
+          statusCode: 200,
+          headers: CORS_HEADERS,
+          body: JSON.stringify({
+            ok: true,
+            allowed: true,
+            data_scope: 'all_records',
+            workspace_type: 'crm_operations',
+          }),
+        };
+      }
+
+      const [uDocs, tDocs] = await Promise.all([
+        listCloudDocs('user_accounts'),
+        listCloudDocs('team_members'),
+      ]);
+      const allAccounts = [...tDocs, ...uDocs].filter((a) => a && typeof a === 'object');
+      const emp = allAccounts.find(
+        (a) =>
+          (targetId && (a.id === targetId || a.employee_id === targetId)) ||
+          (targetEmail && (a.email || '').trim().toLowerCase() === targetEmail)
+      );
+
+      if (!emp) {
+        return {
+          statusCode: 404,
+          headers: CORS_HEADERS,
+          body: JSON.stringify({
+            ok: false,
+            allowed: false,
+            reason: 'EMPLOYEE_NOT_FOUND',
+          }),
+        };
+      }
+
+      if (emp.account_status === 'inactive' || emp.login_enabled === false) {
+        return {
+          statusCode: 403,
+          headers: CORS_HEADERS,
+          body: JSON.stringify({
+            ok: true,
+            allowed: false,
+            reason: 'ACCOUNT_DISABLED_OR_OFFLINE',
+          }),
+        };
+      }
+
+      if (emp.workspace_type === 'production_crew' && emp.login_method === 'crew_portal') {
+        return {
+          statusCode: 403,
+          headers: CORS_HEADERS,
+          body: JSON.stringify({
+            ok: true,
+            allowed: false,
+            reason: 'PRODUCTION_CREW_PORTAL_ONLY',
+          }),
+        };
+      }
+
+      const modEnabled =
+        emp.module_access && typeof emp.module_access[mod] === 'boolean'
+          ? emp.module_access[mod]
+          : Boolean(emp.action_permissions?.[mod]?.view);
+
+      const actAllowed =
+        modEnabled &&
+        (emp.action_permissions?.[mod]
+          ? Boolean(
+              emp.action_permissions[mod][act] ??
+                (act === 'export' ? emp.action_permissions[mod].export_share : false)
+            )
+          : act === 'view');
+
+      const dataScope =
+        emp.module_data_scopes?.[mod] ||
+        emp.action_permissions?.[mod]?.data_scope ||
+        emp.data_visibility_scope ||
+        'assigned_records';
+
+      return {
+        statusCode: actAllowed ? 200 : 403,
+        headers: CORS_HEADERS,
+        body: JSON.stringify({
+          ok: true,
+          allowed: actAllowed,
+          module: mod,
+          action: act,
+          data_scope: dataScope,
+          workspace_type: emp.workspace_type || 'crm_operations',
+          reason: actAllowed ? 'PERMITTED' : 'INSUFFICIENT_MODULE_OR_ACTION_PERMISSION',
+        }),
+      };
+    }
+
+    if (event.httpMethod === 'PUT' || queryAction === 'update-employee') {
+      const targetId = body.employeeId || body.updates?.id;
+      const updates = body.updates || {};
+      const actor = body.actor || 'Administrator';
+      const actorRole = (body.actorRole || 'owner').toLowerCase();
+
+      if (
+        actorRole !== 'owner' &&
+        actorRole !== 'administrator' &&
+        actorRole !== 'admin' &&
+        (updates.module_access || updates.action_permissions || updates.workspace_role)
+      ) {
+        return {
+          statusCode: 403,
+          headers: CORS_HEADERS,
+          body: JSON.stringify({
+            ok: false,
+            trace_id: traceId,
+            error_code: 'PERMISSION_ESCALATION_BLOCKED',
+            message: 'Employees cannot modify their own roles or permissions.',
+          }),
+        };
+      }
+
+      if (!targetId) {
+        return {
+          statusCode: 400,
+          headers: CORS_HEADERS,
+          body: JSON.stringify({
+            ok: false,
+            trace_id: traceId,
+            error_code: 'MISSING_EMPLOYEE_ID',
+            message: 'employeeId is required for update.',
+          }),
+        };
+      }
+
+      const existingDoc =
+        (await readCloudDoc('user_accounts', targetId)) ||
+        (await readCloudDoc('team_members', targetId)) ||
+        {};
+      const merged = {
+        ...existingDoc,
+        ...updates,
+        id: targetId,
+        password_hash: updates.password_hash || existingDoc.password_hash || '',
+        updated_at: new Date().toISOString(),
+      };
+
+      await Promise.all([
+        writeCloudDoc('user_accounts', targetId, merged),
+        writeCloudDoc('team_members', targetId, merged),
+        writeProfileDoc(targetId, {
+          id: targetId,
+          email: merged.email,
+          full_name: merged.employee_name || merged.full_name,
+          role: merged.system_role || 'staff',
+          workspace_role: merged.workspace_role,
+          workspace_type: merged.workspace_type || 'crm_operations',
+          module_access: merged.module_access || {},
+          action_permissions: merged.action_permissions || {},
+          data_visibility_scope: merged.data_visibility_scope || 'assigned_records',
+          is_active: merged.account_status !== 'inactive',
+          updated_at: merged.updated_at,
+        }),
+      ]);
+
+      return {
+        statusCode: 200,
+        headers: CORS_HEADERS,
+        body: JSON.stringify({
+          ok: true,
+          trace_id: traceId,
+          employee: { ...merged, password_hash: undefined, plain_temp_password: undefined },
         }),
       };
     }
@@ -458,6 +640,8 @@ exports.handler = async (event) => {
       role_id: wsRole,
       role_name: empData.role_name || wsRole.replace(/_/g, ' ').toUpperCase(),
       workspace_role: wsRole,
+      workspace_type: empData.workspace_type || (loginMethod === 'crew_portal' ? 'production_crew' : 'crm_operations'),
+      designation: empData.designation || empData.role_name || wsRole.replace(/_/g, ' ').toUpperCase(),
       employment_type: empData.employment_type || 'in_house',
       team_type: empData.team_type || empData.employment_type || 'in_house',
       employee_type: empData.employee_type || 'In-house Staff',
@@ -466,6 +650,12 @@ exports.handler = async (event) => {
       tenant_id: empData.tenant_id || 'studio_main',
       system_role: systemRole,
       module_access: empData.module_access || {},
+      permission_template: empData.permission_template || 'custom_employee',
+      action_permissions: empData.action_permissions || {},
+      data_visibility_scope: empData.data_visibility_scope || 'assigned_records',
+      module_data_scopes: empData.module_data_scopes || {},
+      crew_portal_enabled: Boolean(empData.crew_portal_enabled ?? (empData.workspace_type === 'production_crew')),
+      crew_portal_pin: empData.crew_portal_pin || '1234',
       auth_user_id: loginRequired ? authUserId || recordId : null,
       account_status: empData.account_status || 'active',
       status: empData.account_status || 'active',
