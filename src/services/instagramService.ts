@@ -258,6 +258,8 @@ function createDefaultIntegrationConfig(): InstagramIntegrationConfig {
     webhook_fields: ['messages', 'messaging_postbacks', 'messaging_seen'],
     webhook_callback_url: `${origin}/api/instagram/webhook`,
     webhook_verify_token: 'trufocus_ig_verify_2026',
+    oauth_redirect_uri: `${origin}/api/instagram/oauth/callback`,
+    credential_source: 'unconfigured',
     last_real_incoming_message_at: null,
     last_successful_outgoing_message_at: null,
     last_synced_at: null,
@@ -282,6 +284,18 @@ export function getInstagramIntegrationConfig(): InstagramIntegrationConfig {
       const parsed = JSON.parse(raw) as InstagramIntegrationConfig
       const origin = getDefaultSiteOrigin()
       parsed.webhook_callback_url = `${origin}/api/instagram/webhook`
+      if (!parsed.oauth_redirect_uri) {
+        parsed.oauth_redirect_uri = `${origin}/api/instagram/oauth/callback`
+      }
+
+      // Clear any stale META_APP_ID_MISSING error so missing credentials show as configuration guidance rather than an API failure
+      if (parsed.last_error_code === 'META_APP_ID_MISSING') {
+        parsed.last_error_code = null
+        parsed.last_error_message = null
+        if (parsed.connection_status === 'error') {
+          parsed.connection_status = 'disconnected'
+        }
+      }
 
       // Never report connected unless genuinely authenticated with Meta and holding a real IG Business ID
       const isGenuinelyConnected = Boolean(
@@ -1105,6 +1119,7 @@ export async function saveAndVerifyMetaCredentials(params: {
   appId?: string
   appSecret?: string
   accessToken?: string
+  redirectUri?: string
   actor: { id: string; name: string }
 }): Promise<{
   config: InstagramIntegrationConfig
@@ -1120,6 +1135,7 @@ export async function saveAndVerifyMetaCredentials(params: {
         app_id: params.appId,
         app_secret: params.appSecret,
         access_token: params.accessToken,
+        redirect_uri: params.redirectUri,
         origin: getDefaultSiteOrigin(),
       }),
     })
@@ -1163,6 +1179,7 @@ export async function initiateMetaOAuthRedirect(
   provider: 'instagram' | 'facebook' = 'instagram'
 ): Promise<{
   oauthUrl: string | null
+  requiresConfiguration?: boolean
   error: string | null
 }> {
   try {
@@ -1173,9 +1190,11 @@ export async function initiateMetaOAuthRedirect(
     if (!res.ok || data.success === false) {
       return {
         oauthUrl: null,
+        requiresConfiguration: Boolean(data.requires_configuration),
         error:
+          data.message ||
           data.error ||
-          'Meta App ID is required before launching Meta OAuth redirect.',
+          'Meta App ID and App Secret are required before launching Meta OAuth redirect.',
       }
     }
     const targetUrl =

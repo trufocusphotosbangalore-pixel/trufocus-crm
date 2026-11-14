@@ -22,6 +22,12 @@
   force = true
 
 [[redirects]]
+  from = "/api/instagram/oauth/callback"
+  to = "/.netlify/functions/instagram-oauth"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/api/instagram/oauth"
   to = "/.netlify/functions/instagram-oauth"
   status = 200

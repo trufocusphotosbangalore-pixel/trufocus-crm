@@ -16,6 +16,7 @@ export type InstagramAccountType =
 export type InstagramMessagingPermissionStatus =
   | 'granted'
   | 'pending'
+  | 'denied'
   | 'revoked'
   | 'error'
 
@@ -64,6 +65,8 @@ export interface InstagramIntegrationConfig {
   webhook_fields: string[]
   webhook_callback_url: string
   webhook_verify_token: string
+  oauth_redirect_uri?: string
+  credential_source?: 'environment_variables' | 'server_vault' | 'unconfigured'
   last_real_incoming_message_at?: string | null
   last_successful_outgoing_message_at?: string | null
   last_synced_at: string | null

@@ -21,6 +21,8 @@ import {
   ExternalLink,
   Send,
   Inbox,
+  Info,
+  Terminal,
 } from 'lucide-react'
 import { InstagramIcon as Instagram } from '@/components/ui/InstagramIcon'
 import toast from 'react-hot-toast'
@@ -61,12 +63,14 @@ export function InstagramIntegrationTab() {
   const [metaAppId, setMetaAppId] = useState('')
   const [metaAppSecret, setMetaAppSecret] = useState('')
   const [metaAccessToken, setMetaAccessToken] = useState('')
+  const [customRedirectUri, setCustomRedirectUri] = useState('')
   const [isVerifyingCredentials, setIsVerifyingCredentials] = useState(false)
   const [isLaunchingOAuth, setIsLaunchingOAuth] = useState(false)
   const [isSyncing, setIsSyncing] = useState(false)
   const [showDisconnectModal, setShowDisconnectModal] = useState(false)
   const [showSetupForm, setShowSetupForm] = useState(false)
   const [copiedField, setCopiedField] = useState<string | null>(null)
+  const [configMethodTab, setConfigMethodTab] = useState<'vault' | 'env'>('vault')
 
   const refreshState = () => {
     setConfig(getInstagramIntegrationConfig())
@@ -84,13 +88,14 @@ export function InstagramIntegrationTab() {
     return () => unsub()
   }, [user?.id])
 
-  // Handle OAuth Redirect Callback Query Params (?ig_oauth=connected or ?ig_error=...)
+  // Handle OAuth Redirect Callback Query Params (?ig_oauth=connected or ?ig_connected=1 or ?ig_error=...)
   useEffect(() => {
-    const oauthResult = searchParams.get('ig_oauth')
+    const oauthResult = searchParams.get('ig_oauth') || searchParams.get('ig_connected')
     const oauthError = searchParams.get('ig_error')
-    const connectedUsername = searchParams.get('ig_username')
+    const connectedUsername =
+      searchParams.get('ig_username') || searchParams.get('username')
 
-    if (oauthResult === 'connected') {
+    if (oauthResult === 'connected' || oauthResult === '1') {
       toast.success(
         `Meta OAuth verified! Connected @${connectedUsername || 'trufocus.photos'} successfully.`
       )
@@ -99,7 +104,9 @@ export function InstagramIntegrationTab() {
         syncInstagramAccountNow().then(() => refreshState())
       })
       searchParams.delete('ig_oauth')
+      searchParams.delete('ig_connected')
       searchParams.delete('ig_username')
+      searchParams.delete('username')
       setSearchParams(searchParams, { replace: true })
     } else if (oauthError) {
       toast.error(`Meta OAuth Error: ${oauthError}`)
@@ -118,7 +125,13 @@ export function InstagramIntegrationTab() {
   const handleVerifyAndSaveCredentials = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!metaAppId.trim() && !metaAccessToken.trim()) {
-      toast.error('Please enter your Meta App ID + Secret or a live Meta Access Token.')
+      toast.error(
+        'Please enter your Meta App ID & App Secret (Step 1) or paste a live Meta Access Token.'
+      )
+      return
+    }
+    if (metaAppId.trim() && !metaAppSecret.trim() && !config.meta_app_configured && !metaAccessToken.trim()) {
+      toast.error('Please enter both your Meta App ID and Meta App Secret.')
       return
     }
 
@@ -132,6 +145,7 @@ export function InstagramIntegrationTab() {
         appId: metaAppId.trim() || undefined,
         appSecret: metaAppSecret.trim() || undefined,
         accessToken: metaAccessToken.trim() || undefined,
+        redirectUri: customRedirectUri.trim() || undefined,
         actor,
       })
       setConfig(res.config)
@@ -148,7 +162,7 @@ export function InstagramIntegrationTab() {
         setShowSetupForm(false)
       } else {
         toast.success(
-          'Saved Meta App credentials to server vault. You can now click "Authorize via Meta OAuth".'
+          'Meta App ID & App Secret saved securely to server vault. You can now click "Authorize @trufocus.photos via Meta OAuth".'
         )
         setMetaAppSecret('')
       }
@@ -158,15 +172,24 @@ export function InstagramIntegrationTab() {
   }
 
   const handleLaunchMetaOAuth = async (provider: 'instagram' | 'facebook' = 'instagram') => {
+    if (!config.meta_app_configured) {
+      setShowSetupForm(true)
+      toast('Please save your Meta App ID & App Secret in Step 1 below before launching Meta OAuth.', {
+        icon: 'ℹ️',
+      })
+      return
+    }
+
     setIsLaunchingOAuth(true)
     try {
       const res = await initiateMetaOAuthRedirect(provider)
-      if (res.error || !res.oauthUrl) {
-        toast.error(
-          res.error ||
-            'Please configure your Meta App ID & App Secret below before launching Meta OAuth.'
-        )
+      if (res.requiresConfiguration || res.error || !res.oauthUrl) {
         setShowSetupForm(true)
+        toast(
+          res.error ||
+            'Please configure your Meta App ID & App Secret in Step 1 below before launching Meta OAuth.',
+          { icon: 'ℹ️' }
+        )
         return
       }
       window.location.href = res.oauthUrl
@@ -207,7 +230,14 @@ export function InstagramIntegrationTab() {
       config.instagram_business_account_id
   )
   const isExpired = config.connection_status === 'expired'
-  const oauthCallbackUrl = `${window.location.origin}/api/instagram/oauth/callback`
+  const oauthCallbackUrl =
+    config.oauth_redirect_uri || `${window.location.origin}/api/instagram/oauth/callback`
+  const grantedScopesSet = new Set(config.permissions_granted || [])
+
+  // Only show genuine API/token errors in the error banner (never show missing configuration as an error)
+  const hasGenuineApiError = Boolean(
+    config.last_error_message && config.last_error_code !== 'META_APP_ID_MISSING'
+  )
 
   return (
     <div className="space-y-6 font-sans">
@@ -262,7 +292,9 @@ export function InstagramIntegrationTab() {
                       ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                       : isExpired
                       ? 'bg-amber-50 text-amber-700 border-amber-200'
-                      : 'bg-red-50 text-red-700 border-red-200'
+                      : config.meta_app_configured
+                      ? 'bg-blue-50 text-blue-700 border-blue-200'
+                      : 'bg-amber-50 text-amber-800 border-amber-200'
                   }`}
                 >
                   <span
@@ -271,14 +303,18 @@ export function InstagramIntegrationTab() {
                         ? 'bg-emerald-500 animate-pulse'
                         : isExpired
                         ? 'bg-amber-500'
-                        : 'bg-red-500'
+                        : config.meta_app_configured
+                        ? 'bg-blue-500'
+                        : 'bg-amber-500'
                     }`}
                   />
                   {isGenuinelyConnected
                     ? 'Meta Verified — Connected & Active'
                     : isExpired
                     ? 'Token Expired — Re-Auth Required'
-                    : 'Not Authenticated — Meta Credentials Required'}
+                    : config.meta_app_configured
+                    ? 'Credentials Configured — Ready for Meta OAuth'
+                    : 'Setup Required — Configure Meta Credentials Below'}
                 </span>
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-purple-50 text-[#5B3FD9] border border-purple-200">
                   <Sparkles size={11} /> Professional / Creator Account
@@ -296,7 +332,7 @@ export function InstagramIntegrationTab() {
                   <code className="font-mono text-[11px] bg-gray-100 px-1.5 py-0.5 rounded text-gray-800">
                     {isGenuinelyConnected && config.instagram_business_account_id
                       ? config.instagram_business_account_id
-                      : 'Not verified yet'}
+                      : 'Awaiting Meta Verification'}
                   </code>
                 </span>
                 <span>•</span>
@@ -336,7 +372,7 @@ export function InstagramIntegrationTab() {
                   className="px-3.5 py-2.5 rounded-xl bg-gray-50 hover:bg-gray-100 text-gray-700 border border-gray-200 font-bold text-xs inline-flex items-center gap-1.5 transition-all cursor-pointer"
                 >
                   <KeyRound size={13} />
-                  Update Token / Credentials
+                  {showSetupForm ? 'Hide Credentials' : 'Update Credentials'}
                 </button>
 
                 <button
@@ -347,7 +383,7 @@ export function InstagramIntegrationTab() {
                   Disconnect
                 </button>
               </>
-            ) : (
+            ) : config.meta_app_configured ? (
               <>
                 <button
                   onClick={() => handleLaunchMetaOAuth('instagram')}
@@ -357,29 +393,44 @@ export function InstagramIntegrationTab() {
                   <Instagram size={15} />
                   {isLaunchingOAuth
                     ? 'Redirecting to Meta OAuth...'
-                    : 'Authorize @trufocus.photos via Meta OAuth'}
+                    : 'Authorize @trufocus.photos (Instagram Login)'}
+                </button>
+
+                <button
+                  onClick={() => handleLaunchMetaOAuth('facebook')}
+                  disabled={isLaunchingOAuth}
+                  className="px-3.5 py-2.5 rounded-xl bg-[#1877F2] hover:bg-[#166FE5] text-white font-bold text-xs inline-flex items-center gap-1.5 shadow-xs transition-all cursor-pointer disabled:opacity-50"
+                >
+                  <ExternalLink size={13} />
+                  Facebook Business Login
                 </button>
 
                 <button
                   onClick={() => setShowSetupForm((v) => !v)}
-                  className="px-4 py-2.5 rounded-xl bg-[#5B3FD9] hover:bg-[#4C32B8] text-white font-bold text-xs inline-flex items-center gap-1.5 shadow-xs transition-all cursor-pointer"
+                  className="px-3.5 py-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold text-xs inline-flex items-center gap-1.5 transition-all cursor-pointer"
                 >
-                  <KeyRound size={14} />
-                  {showSetupForm ? 'Hide Credential Setup' : 'Configure Meta App / Access Token'}
+                  <KeyRound size={13} />
+                  {showSetupForm ? 'Hide Setup' : 'Edit App Credentials'}
                 </button>
               </>
+            ) : (
+              <span className="px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 font-bold text-xs inline-flex items-center gap-1.5">
+                <Info size={14} className="text-amber-600 shrink-0" />
+                Complete Step 1 below to enable Meta OAuth
+              </span>
             )}
           </div>
         </div>
 
-        {/* Meaningful Connection Error Alert Banner */}
-        {config.last_error_message && (
+        {/* Genuine Meta API Error Alert Banner (only shown when a real API verification or token exchange error occurred) */}
+        {hasGenuineApiError && (
           <div className="mt-5 p-4 rounded-xl bg-red-50 border border-red-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-start gap-3">
               <AlertTriangle size={18} className="text-red-600 shrink-0 mt-0.5" />
               <div>
                 <div className="text-xs font-extrabold text-red-900">
-                  Meta API Error {config.last_error_code ? `(${config.last_error_code})` : ''}
+                  Meta Graph API Verification Error{' '}
+                  {config.last_error_code ? `(${config.last_error_code})` : ''}
                 </div>
                 <p className="text-xs text-red-700 mt-0.5">{config.last_error_message}</p>
               </div>
@@ -388,13 +439,13 @@ export function InstagramIntegrationTab() {
               onClick={() => setShowSetupForm(true)}
               className="px-3.5 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold text-xs shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <KeyRound size={13} /> Verify Credentials
+              <KeyRound size={13} /> Update Credentials
             </button>
           </div>
         )}
       </div>
 
-      {/* Section 5 Required: 8 Distinct Live Integration Verification Indicators */}
+      {/* Live Meta Integration Verification Matrix (8 Required Real Indicators) */}
       <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-xs space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-100 pb-3.5">
           <div className="flex items-center gap-2.5">
@@ -404,7 +455,7 @@ export function InstagramIntegrationTab() {
                 Live Meta Integration Verification Matrix
               </h3>
               <p className="text-[11px] text-gray-500">
-                Real-time verification status directly from Meta Graph API and Webhook endpoints (zero simulated or dummy states).
+                Displays actual verification state from Meta Graph API (`graph.instagram.com` / `graph.facebook.com`) and Webhook endpoints.
               </p>
             </div>
           </div>
@@ -447,6 +498,8 @@ export function InstagramIntegrationTab() {
               {config.messaging_permission_status === 'granted' &&
               config.meta_account_authenticated ? (
                 <CheckCircle2 size={15} className="text-emerald-600 shrink-0" />
+              ) : config.messaging_permission_status === 'denied' ? (
+                <XCircle size={15} className="text-red-500 shrink-0" />
               ) : (
                 <AlertTriangle size={15} className="text-amber-500 shrink-0" />
               )}
@@ -456,18 +509,21 @@ export function InstagramIntegrationTab() {
                 config.messaging_permission_status === 'granted' &&
                 config.meta_account_authenticated
                   ? 'text-emerald-700'
+                  : config.messaging_permission_status === 'denied'
+                  ? 'text-red-600'
                   : 'text-amber-700'
               }`}
             >
               {config.messaging_permission_status === 'granted' &&
               config.meta_account_authenticated
-                ? 'Granted'
+                ? `Granted (${config.permissions_granted?.length || 0} scopes)`
+                : config.messaging_permission_status === 'denied'
+                ? 'Missing Messaging Scope'
                 : 'Pending OAuth Grant'}
             </div>
-            <div className="text-[11px] text-gray-500">
-              {config.messaging_permission_status === 'granted' &&
-              config.meta_account_authenticated
-                ? `${config.permissions_granted?.length || 4} scopes active on token`
+            <div className="text-[11px] text-gray-500 truncate">
+              {config.meta_account_authenticated && config.permissions_granted?.length
+                ? config.permissions_granted.join(', ')
                 : 'instagram_business_manage_messages required'}
             </div>
           </div>
@@ -514,13 +570,13 @@ export function InstagramIntegrationTab() {
               }`}
             >
               {config.webhook_subscribed && config.meta_account_authenticated
-                ? 'Subscribed (Active)'
+                ? 'Subscribed (Confirmed)'
                 : 'Not Subscribed'}
             </div>
             <div className="text-[11px] text-gray-500">
               {config.webhook_subscribed && config.meta_account_authenticated
-                ? 'Subscribed to messages & messaging_postbacks'
-                : 'Subscribes upon token authentication'}
+                ? `Active: ${(config.webhook_fields || ['messages']).join(', ')}`
+                : 'Confirmed via Meta /subscribed_apps after auth'}
             </div>
           </div>
 
@@ -538,7 +594,7 @@ export function InstagramIntegrationTab() {
                     hour: '2-digit',
                     minute: '2-digit',
                   })
-                : 'None received yet'}
+                : 'None'}
             </div>
             <div className="text-[11px] text-gray-500">
               Genuine webhook events from Meta only
@@ -559,7 +615,7 @@ export function InstagramIntegrationTab() {
                     hour: '2-digit',
                     minute: '2-digit',
                   })
-                : 'None sent yet'}
+                : 'None'}
             </div>
             <div className="text-[11px] text-gray-500">
               Confirmed with Meta Graph message_id
@@ -604,91 +660,72 @@ export function InstagramIntegrationTab() {
         </div>
       </div>
 
-      {/* Meta App Credentials & Live Access Token Connection Panel */}
+      {/* Step-by-Step Meta Credentials & OAuth Configuration Panel */}
       {(!isGenuinelyConnected || showSetupForm) && (
         <div className="bg-white rounded-2xl border-2 border-[#5B3FD9]/30 p-6 shadow-xs space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-100 pb-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-4">
             <div className="flex items-center gap-2.5">
               <div className="size-9 rounded-xl bg-purple-50 text-[#5B3FD9] flex items-center justify-center">
                 <KeyRound size={18} />
               </div>
               <div>
                 <h3 className="text-sm font-extrabold text-gray-900">
-                  Connect @trufocus.photos with Official Meta Graph API
+                  Meta Developer Credentials & Server-Side Vault Configuration
                 </h3>
                 <p className="text-xs text-gray-500">
-                  Credentials are stored strictly in the server-side vault and verified live against{' '}
-                  <code className="font-mono text-[11px]">graph.instagram.com</code> /{' '}
-                  <code className="font-mono text-[11px]">graph.facebook.com</code>.
+                  App Secret and Access Tokens are stored strictly on the backend (Netlify Environment Variables or Server Vault) and are never exposed in browser storage or logs.
                 </p>
               </div>
             </div>
-            {config.meta_app_id_masked && (
-              <span className="px-2.5 py-1 rounded-full bg-purple-50 text-[#5B3FD9] text-[11px] font-bold border border-purple-200">
-                App ID Saved: {config.meta_app_id_masked}
-              </span>
-            )}
+
+            <div className="flex items-center gap-2">
+              {config.meta_app_id_masked && (
+                <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-bold border border-emerald-200">
+                  App ID Configured: {config.meta_app_id_masked}
+                </span>
+              )}
+              <div className="inline-flex rounded-xl bg-gray-100 p-1 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setConfigMethodTab('vault')}
+                  className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                    configMethodTab === 'vault'
+                      ? 'bg-white text-gray-900 shadow-2xs'
+                      : 'text-gray-600 hover:text-gray-900'
+                  }`}
+                >
+                  Admin Vault Setup
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfigMethodTab('env')}
+                  className={`px-3 py-1 rounded-lg transition-all inline-flex items-center gap-1 cursor-pointer ${
+                    configMethodTab === 'env'
+                      ? 'bg-white text-gray-900 shadow-2xs'
+                      : 'text-gray-600 hover:text-gray-900'
+                  }`}
+                >
+                  <Terminal size={11} /> Server Env Vars
+                </button>
+              </div>
+            </div>
           </div>
 
-          <form onSubmit={handleVerifyAndSaveCredentials} className="space-y-4 text-xs">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* Exact OAuth Redirect URI Banner (Must match Meta Developer Console) */}
+          <div className="p-4 rounded-xl bg-purple-50/60 border border-purple-200 space-y-2 text-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
-                <label className="block font-bold text-gray-700 mb-1">
-                  Meta / Instagram App ID (Optional if using Direct Access Token)
-                </label>
-                <input
-                  type="text"
-                  value={metaAppId}
-                  onChange={(e) => setMetaAppId(e.target.value)}
-                  placeholder="e.g. 118492039481029"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 font-mono text-xs focus:outline-hidden focus:border-[#5B3FD9]"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-gray-700 mb-1">
-                  Meta / Instagram App Secret (Never exposed to browser after save)
-                </label>
-                <input
-                  type="password"
-                  value={metaAppSecret}
-                  onChange={(e) => setMetaAppSecret(e.target.value)}
-                  placeholder="••••••••••••••••••••••••••••••••"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 font-mono text-xs focus:outline-hidden focus:border-[#5B3FD9]"
-                />
-              </div>
-
-              <div className="md:col-span-2">
-                <label className="block font-bold text-gray-700 mb-1">
-                  Live Meta Access Token for @trufocus.photos (Instant Verification & Sync)
-                </label>
-                <input
-                  type="password"
-                  value={metaAccessToken}
-                  onChange={(e) => setMetaAccessToken(e.target.value)}
-                  placeholder="Paste IGAA... or EAA... token from Meta Developer Console → Instagram API with Instagram Login / Graph API Explorer"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 font-mono text-xs focus:outline-hidden focus:border-[#5B3FD9]"
-                />
-                <p className="text-[11px] text-gray-500 mt-1">
-                  When you paste a valid Access Token generated for <strong>@trufocus.photos</strong>,
-                  Trufocus CRM immediately calls Meta&apos;s Graph API (<code className="font-mono">GET /v21.0/me</code>) to verify the account identity, subscribe webhooks, and pull your real Instagram DM threads.
-                </p>
-              </div>
-            </div>
-
-            <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="space-y-0.5">
-                <div className="font-bold text-gray-800">
-                  OAuth Redirect URI (Add this to Meta App → Valid OAuth Redirect URIs):
+                <div className="font-extrabold text-gray-900">
+                  Required Meta OAuth Redirect URI (Must match Meta App → Valid OAuth Redirect URIs):
                 </div>
-                <code className="font-mono text-[11px] text-[#5B3FD9] break-all">
-                  {oauthCallbackUrl}
-                </code>
+                <p className="text-[11px] text-gray-600">
+                  In <a href="https://developers.facebook.com/apps" target="_blank" rel="noreferrer" className="text-[#5B3FD9] font-bold underline">Meta for Developers</a> → Instagram → API setup with Instagram login (or Facebook Login for Business) → Set this exact Redirect URI:
+                </p>
               </div>
               <button
                 type="button"
                 onClick={() => handleCopy(oauthCallbackUrl, 'OAuth Redirect URI')}
-                className="px-3 py-1.5 rounded-lg border border-gray-200 bg-white hover:bg-gray-100 text-gray-700 font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                className="px-3 py-1.5 rounded-lg border border-purple-200 bg-white hover:bg-purple-50 text-[#5B3FD9] font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
               >
                 {copiedField === 'OAuth Redirect URI' ? (
                   <Check size={13} className="text-emerald-600" />
@@ -698,34 +735,147 @@ export function InstagramIntegrationTab() {
                 Copy Redirect URI
               </button>
             </div>
-
-            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
-              {config.meta_app_configured && (
-                <button
-                  type="button"
-                  onClick={() => handleLaunchMetaOAuth('instagram')}
-                  disabled={isLaunchingOAuth}
-                  className="px-4 py-2.5 rounded-xl border border-purple-200 bg-purple-50 hover:bg-purple-100 text-[#5B3FD9] font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <ExternalLink size={13} />
-                  Launch Meta OAuth Dialog
-                </button>
-              )}
-
-              <button
-                type="submit"
-                disabled={isVerifyingCredentials}
-                className="px-5 py-2.5 rounded-xl bg-[#5B3FD9] hover:bg-[#4C32B8] text-white font-extrabold inline-flex items-center gap-2 shadow-xs cursor-pointer disabled:opacity-50"
-              >
-                <ShieldCheck size={15} />
-                {isVerifyingCredentials
-                  ? 'Verifying with Meta Graph API...'
-                  : metaAccessToken.trim()
-                  ? 'Verify & Connect Live Access Token'
-                  : 'Save Meta App Credentials'}
-              </button>
+            <div className="px-3 py-2 rounded-lg bg-white border border-purple-200 font-mono text-[11px] text-[#5B3FD9] break-all select-all">
+              {oauthCallbackUrl}
             </div>
-          </form>
+          </div>
+
+          {configMethodTab === 'env' ? (
+            <div className="space-y-3 text-xs">
+              <div className="p-4 rounded-xl bg-gray-900 text-gray-100 font-mono text-[11px] space-y-1.5 overflow-x-auto">
+                <div className="text-gray-400">
+                  # Option A: Set in Netlify Site Settings → Environment Variables (or local .env)
+                </div>
+                <div>INSTAGRAM_APP_ID=&lt;your_meta_instagram_app_id&gt;</div>
+                <div>INSTAGRAM_APP_SECRET=&lt;your_meta_instagram_app_secret&gt;</div>
+                <div>INSTAGRAM_REDIRECT_URI={oauthCallbackUrl}</div>
+                <div>INSTAGRAM_WEBHOOK_VERIFY_TOKEN={config.webhook_verify_token}</div>
+                <div className="text-gray-400">
+                  # Optional: Provide a long-lived token directly via environment variable:
+                </div>
+                <div>INSTAGRAM_ACCESS_TOKEN=&lt;optional_long_lived_token_for_trufocus_photos&gt;</div>
+              </div>
+              <p className="text-[11px] text-gray-500">
+                Our serverless backend (<code className="font-mono">netlify/functions/instagram-oauth.cjs</code>,{' '}
+                <code className="font-mono">instagram-webhook.cjs</code>, and{' '}
+                <code className="font-mono">instagram-api.cjs</code>) automatically reads these environment variables at runtime. Alternatively, use the <strong>Admin Vault Setup</strong> tab to store them in the encrypted server vault without redeploying.
+              </p>
+            </div>
+          ) : (
+            <form onSubmit={handleVerifyAndSaveCredentials} className="space-y-4 text-xs">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">
+                    Step 1A: Meta / Instagram App ID
+                  </label>
+                  <input
+                    type="text"
+                    value={metaAppId}
+                    onChange={(e) => setMetaAppId(e.target.value)}
+                    placeholder={
+                      config.meta_app_id_masked
+                        ? `Saved (${config.meta_app_id_masked}) — enter new to replace`
+                        : 'Enter Meta / Instagram App ID'
+                    }
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 font-mono text-xs focus:outline-hidden focus:border-[#5B3FD9]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">
+                    Step 1B: Meta / Instagram App Secret (Server-Side Only)
+                  </label>
+                  <input
+                    type="password"
+                    value={metaAppSecret}
+                    onChange={(e) => setMetaAppSecret(e.target.value)}
+                    placeholder={
+                      config.meta_app_configured
+                        ? '•••••••••••••••• (Saved in Server Vault)'
+                        : 'Enter Meta / Instagram App Secret'
+                    }
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 font-mono text-xs focus:outline-hidden focus:border-[#5B3FD9]"
+                  />
+                </div>
+
+                <div className="md:col-span-2">
+                  <label className="block font-bold text-gray-700 mb-1">
+                    Direct Meta Access Token for @trufocus.photos (Optional — Instant Verification & Sync)
+                  </label>
+                  <input
+                    type="password"
+                    value={metaAccessToken}
+                    onChange={(e) => setMetaAccessToken(e.target.value)}
+                    placeholder="Or paste a live IGAA... / EAA... token from Meta Developer Console → Generate Token for @trufocus.photos"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 font-mono text-xs focus:outline-hidden focus:border-[#5B3FD9]"
+                  />
+                  <p className="text-[11px] text-gray-500 mt-1">
+                     You can either save <strong>App ID + App Secret</strong> and click <strong>Authorize @trufocus.photos via Meta OAuth</strong>, OR paste a token generated for <strong>@trufocus.photos</strong> in Meta Developer Console to immediately verify account identity, check granted permissions, subscribe webhooks, and sync conversations.
+                  </p>
+                </div>
+
+                <div className="md:col-span-2">
+                  <label className="block font-bold text-gray-700 mb-1">
+                    OAuth Redirect URI Override (Leave blank to use default {oauthCallbackUrl})
+                  </label>
+                  <input
+                    type="url"
+                    value={customRedirectUri}
+                    onChange={(e) => setCustomRedirectUri(e.target.value)}
+                    placeholder={oauthCallbackUrl}
+                    className="w-full px-3.5 py-2 rounded-xl border border-gray-200 font-mono text-[11px] text-gray-700 focus:outline-hidden focus:border-[#5B3FD9]"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-gray-100">
+                <div className="text-[11px] text-gray-500 flex items-center gap-1.5">
+                  <Lock size={13} className="text-emerald-600 shrink-0" />
+                  <span>
+                    Stored exclusively in server-side vault (<code className="font-mono">instagram_server_credentials/vault</code>). Never saved in browser storage.
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {config.meta_app_configured && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleLaunchMetaOAuth('instagram')}
+                        disabled={isLaunchingOAuth}
+                        className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#FD1D1D] to-[#FCB045] hover:opacity-95 text-white font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+                      >
+                        <Instagram size={13} />
+                        Step 2: Authorize via Instagram OAuth
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleLaunchMetaOAuth('facebook')}
+                        disabled={isLaunchingOAuth}
+                        className="px-3.5 py-2.5 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <ExternalLink size={13} />
+                        Facebook Business OAuth
+                      </button>
+                    </>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={isVerifyingCredentials}
+                    className="px-5 py-2.5 rounded-xl bg-[#5B3FD9] hover:bg-[#4C32B8] text-white font-extrabold inline-flex items-center gap-2 shadow-xs cursor-pointer disabled:opacity-50"
+                  >
+                    <ShieldCheck size={15} />
+                    {isVerifyingCredentials
+                      ? 'Verifying with Meta Graph API...'
+                      : metaAccessToken.trim()
+                      ? 'Verify & Connect Live Access Token'
+                      : 'Save Meta App Credentials'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
         </div>
       )}
 
@@ -737,7 +887,7 @@ export function InstagramIntegrationTab() {
             <div className="flex items-center gap-2.5">
               <ShieldCheck size={18} className="text-[#5B3FD9]" />
               <h3 className="text-sm font-extrabold text-gray-900">
-                Meta OAuth & Messaging Permissions
+                Meta OAuth & Granted Messaging Permissions
               </h3>
             </div>
             <span
@@ -749,7 +899,7 @@ export function InstagramIntegrationTab() {
             >
               {isGenuinelyConnected && config.messaging_permission_status === 'granted'
                 ? 'Verified & Granted'
-                : 'Awaiting Authentication'}
+                : 'Awaiting OAuth Grant'}
             </span>
           </div>
 
@@ -757,7 +907,7 @@ export function InstagramIntegrationTab() {
             <div className="p-3 rounded-xl bg-gray-50 border border-gray-100">
               <div className="text-gray-500 font-medium">Instagram Account</div>
               <div className="font-bold text-gray-900 mt-0.5">
-                {isGenuinelyConnected ? config.account_handle : '@trufocus.photos (Unverified)'}
+                {isGenuinelyConnected ? config.account_handle : '@trufocus.photos (Not Connected)'}
               </div>
             </div>
             <div className="p-3 rounded-xl bg-gray-50 border border-gray-100">
@@ -769,7 +919,7 @@ export function InstagramIntegrationTab() {
             <div className="p-3 rounded-xl bg-gray-50 border border-gray-100">
               <div className="text-gray-500 font-medium">Credential Storage</div>
               <div className="font-bold text-emerald-700 mt-0.5 flex items-center gap-1">
-                <Lock size={12} /> Server-Side Vault Only
+                <Lock size={12} /> Server-Side Only ({config.credential_source === 'environment_variables' ? 'Env Vars' : config.meta_app_configured || isGenuinelyConnected ? 'Server Vault' : 'Unconfigured'})
               </div>
             </div>
             <div className="p-3 rounded-xl bg-gray-50 border border-gray-100">
@@ -785,47 +935,60 @@ export function InstagramIntegrationTab() {
 
           <div className="space-y-2 pt-1">
             <div className="text-xs font-bold text-gray-700">
-              Required Meta Graph API Permissions:
+              Required Meta Graph API Messaging Scopes (Verified Live):
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {[
                 {
                   scope: 'instagram_business_basic',
-                  desc: 'Read @trufocus.photos profile & account metadata',
+                  altScope: 'instagram_basic',
+                  desc: 'Verify @trufocus.photos profile & business ID',
                 },
                 {
                   scope: 'instagram_business_manage_messages',
-                  desc: 'Receive & reply to Instagram DMs via CRM Inbox',
+                  altScope: 'instagram_manage_messages',
+                  desc: 'Read & send real Instagram DMs via CRM Inbox',
                 },
                 {
-                  scope: 'pages_manage_metadata / pages_show_list',
-                  desc: 'Subscribe to real-time Meta webhook events',
+                  scope: 'pages_show_list',
+                  altScope: 'instagram_business_basic',
+                  desc: 'Discover linked professional account & webhooks',
                 },
                 {
                   scope: 'pages_messaging',
-                  desc: 'Send attachments, story replies & read receipts',
+                  altScope: 'instagram_business_manage_messages',
+                  desc: 'Send attachments, story replies & read state',
                 },
-              ].map((perm) => (
-                <div
-                  key={perm.scope}
-                  className="p-2.5 rounded-xl border border-gray-200 bg-white flex items-start gap-2"
-                >
-                  <CheckCircle2
-                    size={14}
-                    className={
-                      isGenuinelyConnected
-                        ? 'text-emerald-600 shrink-0 mt-0.5'
-                        : 'text-gray-300 shrink-0 mt-0.5'
-                    }
-                  />
-                  <div>
-                    <div className="font-mono text-[11px] font-bold text-gray-800">
-                      {perm.scope}
+              ].map((perm) => {
+                const isScopeGranted =
+                  isGenuinelyConnected &&
+                  (grantedScopesSet.has(perm.scope) || grantedScopesSet.has(perm.altScope))
+                return (
+                  <div
+                    key={perm.scope}
+                    className={`p-2.5 rounded-xl border flex items-start gap-2 ${
+                      isScopeGranted
+                        ? 'border-emerald-200 bg-emerald-50/30'
+                        : 'border-gray-200 bg-white'
+                    }`}
+                  >
+                    <CheckCircle2
+                      size={14}
+                      className={
+                        isScopeGranted
+                          ? 'text-emerald-600 shrink-0 mt-0.5'
+                          : 'text-gray-300 shrink-0 mt-0.5'
+                      }
+                    />
+                    <div>
+                      <div className="font-mono text-[11px] font-bold text-gray-800">
+                        {perm.scope}
+                      </div>
+                      <div className="text-[11px] text-gray-500 leading-snug">{perm.desc}</div>
                     </div>
-                    <div className="text-[11px] text-gray-500 leading-snug">{perm.desc}</div>
                   </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
           </div>
         </div>
@@ -836,14 +999,14 @@ export function InstagramIntegrationTab() {
             <div className="flex items-center gap-2.5">
               <Webhook size={18} className="text-[#5B3FD9]" />
               <h3 className="text-sm font-extrabold text-gray-900">
-                Meta Webhook Subscription & Endpoints
+                Meta Webhook Verification & Subscription
               </h3>
             </div>
             <span
               className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
                 config.webhook_verified
                   ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                  : 'bg-gray-100 text-gray-600 border border-gray-200'
+                  : 'bg-amber-50 text-amber-700 border border-amber-200'
               }`}
             >
               {config.webhook_verified ? 'Callback Verified' : 'Awaiting Meta Challenge'}
@@ -853,7 +1016,7 @@ export function InstagramIntegrationTab() {
           <div className="space-y-3 text-xs">
             <div>
               <label className="block font-bold text-gray-700 mb-1">
-                Webhook Callback URL (Paste in Meta App Dashboard → Webhooks → Instagram)
+                Webhook Callback URL (Meta App Dashboard → Webhooks → Instagram)
               </label>
               <div className="flex items-center gap-2">
                 <input
@@ -902,17 +1065,29 @@ export function InstagramIntegrationTab() {
             </div>
 
             <div className="pt-1">
-              <div className="font-bold text-gray-700 mb-1.5">Required Webhook Fields:</div>
+              <div className="font-bold text-gray-700 mb-1.5">
+                Webhook Subscription Fields (Confirmed via Meta API):
+              </div>
               <div className="flex flex-wrap gap-2">
                 {['messages', 'messaging_postbacks', 'messaging_seen', 'message_reactions'].map(
-                  (field) => (
-                    <span
-                      key={field}
-                      className="px-2.5 py-1 rounded-lg bg-purple-50 text-[#5B3FD9] border border-purple-200 font-mono text-[11px] font-bold"
-                    >
-                      {field}
-                    </span>
-                  )
+                  (field) => {
+                    const isSubbed =
+                      config.webhook_subscribed &&
+                      config.meta_account_authenticated &&
+                      (config.webhook_fields || []).includes(field)
+                    return (
+                      <span
+                        key={field}
+                        className={`px-2.5 py-1 rounded-lg font-mono text-[11px] font-bold border ${
+                          isSubbed
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-gray-50 text-gray-600 border-gray-200'
+                        }`}
+                      >
+                        {isSubbed ? `✓ ${field}` : field}
+                      </span>
+                    )
+                  }
                 )}
               </div>
             </div>
