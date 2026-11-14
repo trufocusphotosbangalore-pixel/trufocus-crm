@@ -31,23 +31,18 @@ export type WorkspaceRole =
   | 'client_manager'
 
 export interface ModuleAccessSettings {
-  [key: string]: boolean | undefined
+  [key: string]: boolean
   dashboard: boolean
-  inbox?: boolean
   enquiries: boolean
   projects: boolean
-  work_orders?: boolean
   post_production: boolean
   data: boolean
-  direct_sales?: boolean
   team: boolean
   finances: boolean
   client_requests: boolean
-  wedding_films?: boolean
   trufocus_ai: boolean
   settings: boolean
   reports: boolean
-  portal_management?: boolean
 }
 
 export interface UserAccount {
