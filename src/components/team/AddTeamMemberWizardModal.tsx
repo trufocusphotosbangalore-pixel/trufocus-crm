@@ -14,18 +14,30 @@ import {
   Briefcase,
   Layers,
   Sparkles,
+  Lock,
+  Eye,
+  EyeOff,
+  Send,
+  KeyRound,
+  AlertCircle,
+  Wand2,
 } from 'lucide-react'
 import {
   createEmployeeInCloud,
   generateEmployeeIdFromCloud,
   getDefaultModuleAccessForWorkspaceRole,
 } from '@/services/employeeService'
+import {
+  validatePasswordRequirements,
+  generateCryptographicPassword,
+} from '@/utils/passwordSecurity'
 import type { WorkspaceRole, EmploymentType } from '@/types/teamLogin'
 import { loadAllRoleConfigs } from '@/services/permissionService'
 import { setEmployeeWorkRoles } from '@/services/employeeWorkRolesService'
 import { toast } from 'react-hot-toast'
 
 export type EngagementType = 'in_house' | 'freelancer'
+export type LoginCreationMethod = 'invitation' | 'temporary_password'
 export type EmployeeStatus = 'active' | 'inactive' | 'on_leave'
 export type PaymentType =
   | 'Monthly Salary'
@@ -87,22 +99,31 @@ export function AddTeamMemberWizardModal({
   const [step, setStep] = useState<number>(1)
   const [isSubmitting, setIsSubmitting] = useState(false)
 
-  // Form State
+  // Step 1: Engagement
   const [engagement, setEngagement] = useState<EngagementType>('in_house')
+
+  // Step 2: Login Configuration
   const [hasLogin, setHasLogin] = useState<boolean>(true)
+  const [loginMethod, setLoginMethod] = useState<LoginCreationMethod>('temporary_password')
+  const [password, setPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false)
+  const [passwordError, setPasswordError] = useState<string | null>(null)
 
   // Step 3: Contact
   const [fullName, setFullName] = useState('')
   const [phone, setPhone] = useState('')
   const [email, setEmail] = useState('')
   const [altPhone, setAltPhone] = useState('')
-  const [password, setPassword] = useState('')
 
   // Step 4: Type & Role
   const [employeeType, setEmployeeType] = useState<EmployeeType>('Team Member')
   const [status, setStatus] = useState<EmployeeStatus>('active')
   const [workspaceRole, setWorkspaceRole] = useState<WorkspaceRole>('photographer')
-  const [selectedWorkRoleIds, setSelectedWorkRoleIds] = useState<Set<string>>(new Set(['photographer']))
+  const [selectedWorkRoleIds, setSelectedWorkRoleIds] = useState<Set<string>>(
+    new Set(['photographer'])
+  )
   const [workRoleSearch, setWorkRoleSearch] = useState('')
 
   // Step 5: Details
@@ -117,11 +138,16 @@ export function AddTeamMemberWizardModal({
       setStep(1)
       setEngagement('in_house')
       setHasLogin(true)
+      setLoginMethod('temporary_password')
+      setPassword('')
+      setConfirmPassword('')
+      setShowPassword(false)
+      setShowConfirmPassword(false)
+      setPasswordError(null)
       setFullName('')
       setPhone('')
       setEmail('')
       setAltPhone('')
-      setPassword('')
       setEmployeeType('Team Member')
       setStatus('active')
       setWorkspaceRole('photographer')
@@ -135,13 +161,54 @@ export function AddTeamMemberWizardModal({
 
   if (!isOpen) return null
 
-  // Current Role Option
   const currentRoleObj =
     WORKSPACE_ROLE_OPTIONS.find((r) => r.key === workspaceRole) ||
     WORKSPACE_ROLE_OPTIONS[6]
 
+  const pwValidation = validatePasswordRequirements(password)
+  const passwordsMatch =
+    password.length > 0 && confirmPassword.length > 0 && password === confirmPassword
+
+  const handleGenerateStrongPassword = () => {
+    const generated = generateCryptographicPassword(12)
+    setPassword(generated)
+    setConfirmPassword(generated)
+    setShowPassword(true)
+    setShowConfirmPassword(true)
+    setPasswordError(null)
+    toast.success('Generated a secure temporary password')
+  }
+
   // Step Validation
   const validateCurrentStep = (): boolean => {
+    if (step === 2 && hasLogin && loginMethod === 'temporary_password') {
+      if (!password.trim()) {
+        const msg = 'Temporary password is required when "Set Temporary Password" is selected.'
+        setPasswordError(msg)
+        toast.error(msg)
+        return false
+      }
+      if (!pwValidation.isValid) {
+        const msg = pwValidation.errorMessage || 'Please enter a stronger password.'
+        setPasswordError(msg)
+        toast.error(msg)
+        return false
+      }
+      if (!confirmPassword.trim()) {
+        const msg = 'Please confirm the temporary password.'
+        setPasswordError(msg)
+        toast.error(msg)
+        return false
+      }
+      if (password !== confirmPassword) {
+        const msg = 'Temporary password and Confirm password do not match.'
+        setPasswordError(msg)
+        toast.error(msg)
+        return false
+      }
+      setPasswordError(null)
+    }
+
     if (step === 3) {
       if (!fullName.trim()) {
         toast.error('Full Name is required.')
@@ -155,7 +222,6 @@ export function AddTeamMemberWizardModal({
         toast.error('Email Address is required.')
         return false
       }
-      // Basic email regex
       if (!/\S+@\S+\.\S+/.test(email)) {
         toast.error('Please enter a valid email address.')
         return false
@@ -184,8 +250,18 @@ export function AddTeamMemberWizardModal({
 
   const handleCreate = async () => {
     if (isSubmitting) return
-    console.log('[CREATE_FLOW] Create button clicked')
-    console.log('[CREATE_FLOW] Wizard submit called')
+
+    // Final guard for temporary password mode before submitting
+    if (hasLogin && loginMethod === 'temporary_password') {
+      if (!password.trim() || !pwValidation.isValid || password !== confirmPassword) {
+        toast.error(
+          'Please configure and confirm a valid temporary password in Step 2 before creating the employee.'
+        )
+        setStep(2)
+        return
+      }
+    }
+
     setIsSubmitting(true)
     try {
       const generatedEmpId = await generateEmployeeIdFromCloud()
@@ -197,7 +273,9 @@ export function AddTeamMemberWizardModal({
       const allRoleConfigs = loadAllRoleConfigs()
       const selectedRoleNames = Array.from(selectedWorkRoleIds).map((idOrName) => {
         const found = allRoleConfigs.find(
-          (r) => r.role_id.toLowerCase() === idOrName.toLowerCase() || r.role_name.toLowerCase() === idOrName.toLowerCase()
+          (r) =>
+            r.role_id.toLowerCase() === idOrName.toLowerCase() ||
+            r.role_name.toLowerCase() === idOrName.toLowerCase()
         )
         return found ? found.role_name : idOrName
       })
@@ -212,14 +290,23 @@ export function AddTeamMemberWizardModal({
           role_id: wsRole,
           role_name: wsRole.toUpperCase(),
           workspace_role: wsRole,
-          department: wsRole === 'owner' ? 'Executive' : wsRole === 'administrator' ? 'Administration' : wsRole === 'manager' ? 'Management' : 'Operations',
+          department:
+            wsRole === 'owner'
+              ? 'Executive'
+              : wsRole === 'administrator'
+              ? 'Administration'
+              : wsRole === 'manager'
+              ? 'Management'
+              : 'Operations',
           employment_type: employmentType,
           team_type: employmentType,
           specializations: selectedRoleNames,
           job_roles: selectedRoleNames,
           account_status: status === 'active' ? 'active' : 'inactive',
           login_enabled: hasLogin,
-          password_hash: hasLogin ? (password || '') : '',
+          login_method: hasLogin ? loginMethod : 'offline',
+          // Never pass plain-text password in data payload;employeeService hashes options.authPassword
+          password_hash: '',
           tenant_id: 'studio_main',
           system_role:
             wsRole === 'owner' || wsRole === 'administrator'
@@ -232,22 +319,41 @@ export function AddTeamMemberWizardModal({
         'Administrator',
         {
           loginRequired: hasLogin,
-          authPassword: hasLogin ? (password || undefined) : undefined,
+          loginMethod: hasLogin ? loginMethod : 'offline',
+          authPassword:
+            hasLogin && loginMethod === 'temporary_password' ? password : undefined,
         }
       )
 
-      // Save Multi Work Roles
+      // Clear sensitive password state from memory immediately
+      setPassword('')
+      setConfirmPassword('')
+
+      // Save Multi Work Roles so the member can be assigned to Work Orders immediately
       if (createdEmp?.id) {
         setEmployeeWorkRoles(createdEmp.id, Array.from(selectedWorkRoleIds))
       } else {
         setEmployeeWorkRoles(generatedEmpId, Array.from(selectedWorkRoleIds))
       }
 
-      toast.success(
-        hasLogin
-          ? `🎉 Added ${fullName} with Dashboard Login!`
-          : `🎉 Added ${fullName} to Team Directory (Offline)!`
-      )
+      if (!hasLogin) {
+        toast.success(`Added ${fullName} to Team Directory (Offline team member)!`)
+      } else if (loginMethod === 'invitation') {
+        if (createdEmp.invitation_status === 'invitation_failed' || createdEmp.invitation_error) {
+          toast.error(
+            `Employee created, but invitation email could not be sent: ${
+              createdEmp.invitation_error || 'Email service unavailable.'
+            }`
+          )
+        } else {
+          toast.success(
+            `Created login for ${fullName} and sent password-setup invitation to ${email.trim().toLowerCase()}!`
+          )
+        }
+      } else {
+        toast.success(`Added ${fullName} with temporary password configured!`)
+      }
+
       onSaved()
       onClose()
     } catch (err: any) {
@@ -257,6 +363,12 @@ export function AddTeamMemberWizardModal({
         toast.error(`An employee with email "${email}" already exists.`)
       } else if (msg.includes('EMPLOYEE_DUPLICATE_MOBILE')) {
         toast.error(`An employee with phone "${phone}" already exists.`)
+      } else if (msg.includes('EMPLOYEE_PASSWORD_WEAK')) {
+        toast.error(msg.replace('EMPLOYEE_PASSWORD_WEAK:', ''))
+        setStep(2)
+      } else if (msg.includes('EMPLOYEE_LOGIN_PASSWORD_REQUIRED')) {
+        toast.error('Please enter a temporary password or select "Send Invitation" in Step 2.')
+        setStep(2)
       } else {
         toast.error(msg || 'Failed to create team member. Please try again.')
       }
@@ -284,9 +396,13 @@ export function AddTeamMemberWizardModal({
                 <span className="font-mono font-bold text-[#5B3FD9] bg-[#5B3FD9]/10 px-2.5 py-1 rounded-md text-xs">
                   STEP {step} OF 6
                 </span>
-                <h1 className="ui-page-title text-[32px] font-extrabold text-[#111827]">Add New Team Member</h1>
+                <h1 className="ui-page-title text-[32px] font-extrabold text-[#111827]">
+                  Add New Team Member
+                </h1>
               </div>
-              <p className="ui-small-label text-[13px] text-gray-500 mt-1">Complete the 6-step profile configuration below.</p>
+              <p className="ui-small-label text-[13px] text-gray-500 mt-1">
+                Complete the 6-step profile configuration below.
+              </p>
             </div>
           </div>
 
@@ -335,8 +451,12 @@ export function AddTeamMemberWizardModal({
           {step === 1 && (
             <div className="space-y-4 animate-in fade-in duration-150">
               <div>
-                <h3 className="text-base font-extrabold text-[#111827]">How is this person engaged?</h3>
-                <p className="text-xs text-gray-500 mt-0.5">Choose how this person works with the company.</p>
+                <h3 className="text-base font-extrabold text-[#111827]">
+                  How is this person engaged?
+                </h3>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  Choose how this person works with the company.
+                </p>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
@@ -365,7 +485,9 @@ export function AddTeamMemberWizardModal({
                   </div>
                   <div>
                     <h4 className="font-extrabold text-sm text-[#111827]">In-house Staff</h4>
-                    <p className="text-xs text-gray-500 mt-1">On payroll, fixed salary or retainer.</p>
+                    <p className="text-xs text-gray-500 mt-1">
+                      On payroll, fixed salary or retainer.
+                    </p>
                   </div>
                 </button>
 
@@ -394,25 +516,34 @@ export function AddTeamMemberWizardModal({
                   </div>
                   <div>
                     <h4 className="font-extrabold text-sm text-[#111827]">Freelancer / Vendor</h4>
-                    <p className="text-xs text-gray-500 mt-1">Engaged per project or per shoot.</p>
+                    <p className="text-xs text-gray-500 mt-1">
+                      Engaged per project or per shoot.
+                    </p>
                   </div>
                 </button>
               </div>
             </div>
           )}
 
-          {/* STEP 2: LOGIN */}
+          {/* STEP 2: LOGIN CONFIGURATION */}
           {step === 2 && (
-            <div className="space-y-4 animate-in fade-in duration-150">
+            <div className="space-y-5 animate-in fade-in duration-150">
               <div>
-                <h3 className="text-base font-extrabold text-[#111827]">Do you want to create a dashboard login?</h3>
-                <p className="text-xs text-gray-500 mt-0.5">A login lets this person sign in to the CRM dashboard.</p>
+                <h3 className="text-base font-extrabold text-[#111827]">
+                  Do you want to create a dashboard login?
+                </h3>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  A login lets this person sign in to the CRM dashboard.
+                </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
                 <button
                   type="button"
-                  onClick={() => setHasLogin(true)}
+                  onClick={() => {
+                    setHasLogin(true)
+                    setPasswordError(null)
+                  }}
                   className={`p-5 rounded-2xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-4 ${
                     hasLogin
                       ? 'border-[#5B3FD9] bg-purple-50/60 ring-2 ring-[#5B3FD9]/20 shadow-md'
@@ -443,7 +574,12 @@ export function AddTeamMemberWizardModal({
 
                 <button
                   type="button"
-                  onClick={() => setHasLogin(false)}
+                  onClick={() => {
+                    setHasLogin(false)
+                    setPassword('')
+                    setConfirmPassword('')
+                    setPasswordError(null)
+                  }}
                   className={`p-5 rounded-2xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-4 ${
                     !hasLogin
                       ? 'border-[#5B3FD9] bg-purple-50/60 ring-2 ring-[#5B3FD9]/20 shadow-md'
@@ -465,7 +601,9 @@ export function AddTeamMemberWizardModal({
                     </span>
                   </div>
                   <div>
-                    <h4 className="font-extrabold text-sm text-[#111827]">No, Offline Team Member</h4>
+                    <h4 className="font-extrabold text-sm text-[#111827]">
+                      No, Offline Team Member
+                    </h4>
                     <p className="text-xs text-gray-500 mt-1">
                       This person is stored in Team Directory only and can still be assigned to work.
                     </p>
@@ -473,11 +611,238 @@ export function AddTeamMemberWizardModal({
                 </button>
               </div>
 
-              {!hasLogin && (
+              {/* When Yes, Create Login is selected -> Show Two Secure Login Provisioning Options */}
+              {hasLogin ? (
+                <div className="p-5 rounded-2xl bg-gray-50/80 border border-gray-200 space-y-5">
+                  <div>
+                    <h4 className="text-sm font-extrabold text-gray-900">
+                      Choose Login Setup Method
+                    </h4>
+                    <p className="text-xs text-gray-500 mt-0.5">
+                      Select how this team member&apos;s login password should be configured.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    {/* Option 1: Send Invitation */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLoginMethod('invitation')
+                        setPassword('')
+                        setConfirmPassword('')
+                        setPasswordError(null)
+                      }}
+                      className={`p-4 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-3 ${
+                        loginMethod === 'invitation'
+                          ? 'border-[#5B3FD9] bg-white ring-2 ring-[#5B3FD9]/20 shadow-xs'
+                          : 'border-gray-200 bg-white/70 hover:bg-white'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="p-2.5 rounded-lg bg-blue-50 text-blue-600">
+                          <Send size={18} />
+                        </span>
+                        <span
+                          className={`size-4 rounded-full border flex items-center justify-center ${
+                            loginMethod === 'invitation'
+                              ? 'border-[#5B3FD9] bg-[#5B3FD9] text-white'
+                              : 'border-gray-300'
+                          }`}
+                        >
+                          {loginMethod === 'invitation' && <CheckCircle2 size={10} />}
+                        </span>
+                      </div>
+                      <div>
+                        <div className="font-extrabold text-xs text-gray-900">
+                          Send Invitation
+                        </div>
+                        <p className="text-[11px] text-gray-500 mt-0.5 leading-relaxed">
+                          Create the employee account and send a secure password-setup link to their registered email address.
+                        </p>
+                      </div>
+                    </button>
+
+                    {/* Option 2: Set Temporary Password */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLoginMethod('temporary_password')
+                        setPasswordError(null)
+                      }}
+                      className={`p-4 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-3 ${
+                        loginMethod === 'temporary_password'
+                          ? 'border-[#5B3FD9] bg-white ring-2 ring-[#5B3FD9]/20 shadow-xs'
+                          : 'border-gray-200 bg-white/70 hover:bg-white'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="p-2.5 rounded-lg bg-purple-50 text-[#5B3FD9]">
+                          <KeyRound size={18} />
+                        </span>
+                        <span
+                          className={`size-4 rounded-full border flex items-center justify-center ${
+                            loginMethod === 'temporary_password'
+                              ? 'border-[#5B3FD9] bg-[#5B3FD9] text-white'
+                              : 'border-gray-300'
+                          }`}
+                        >
+                          {loginMethod === 'temporary_password' && <CheckCircle2 size={10} />}
+                        </span>
+                      </div>
+                      <div>
+                        <div className="font-extrabold text-xs text-gray-900">
+                          Set Temporary Password
+                        </div>
+                        <p className="text-[11px] text-gray-500 mt-0.5 leading-relaxed">
+                          Enter and confirm a secure temporary password for the employee&apos;s initial sign-in.
+                        </p>
+                      </div>
+                    </button>
+                  </div>
+
+                  {/* Invitation Mode Notice */}
+                  {loginMethod === 'invitation' && (
+                    <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 text-xs flex items-start gap-2.5">
+                      <Send size={15} className="text-blue-600 shrink-0 mt-0.5" />
+                      <div>
+                        <div className="font-extrabold">Email Invitation Mode Selected</div>
+                        <p className="text-[11px] text-blue-800 mt-0.5 leading-relaxed">
+                          Upon completing Step 6, Trufocus CRM will create the employee&apos;s authentication account and send a secure password-setup link to the email address you enter in Step 3. If the email service is unavailable, the exact reason will be displayed immediately.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Temporary Password Mode Inputs & Validation */}
+                  {loginMethod === 'temporary_password' && (
+                    <div className="bg-white rounded-xl border border-gray-200 p-4 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="font-extrabold text-xs text-gray-900 flex items-center gap-1.5">
+                            <Lock size={14} className="text-[#5B3FD9]" />
+                            Configure Temporary Password
+                          </div>
+                          <p className="text-[11px] text-gray-500">
+                            Stored as a cryptographic hash only; never stored in plain text or browser localStorage.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleGenerateStrongPassword}
+                          className="px-3 py-1.5 rounded-lg bg-purple-50 hover:bg-purple-100 text-[#5B3FD9] border border-purple-200 font-bold text-[11px] inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Wand2 size={12} /> Generate Strong Password
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        {/* Temporary Password Field */}
+                        <div>
+                          <label className="block font-extrabold text-gray-700 mb-1">
+                            Temporary Password *
+                          </label>
+                          <div className="relative">
+                            <Lock size={15} className="absolute left-3 top-2.5 text-gray-400" />
+                            <input
+                              type={showPassword ? 'text' : 'password'}
+                              required
+                              autoComplete="new-password"
+                              placeholder="Min. 8 chars (A-Z, a-z, 0-9, !@#)"
+                              value={password}
+                              onChange={(e) => {
+                                setPassword(e.target.value)
+                                setPasswordError(null)
+                              }}
+                              className="w-full h-9 pl-9 pr-9 rounded-xl border border-gray-300 font-bold text-gray-900 focus:outline-none focus:border-[#5B3FD9]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowPassword((v) => !v)}
+                              title={showPassword ? 'Hide Password' : 'Show Password'}
+                              className="absolute right-2.5 top-2 text-gray-400 hover:text-gray-700 cursor-pointer"
+                            >
+                              {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Confirm Password Field */}
+                        <div>
+                          <label className="block font-extrabold text-gray-700 mb-1">
+                            Confirm Password *
+                          </label>
+                          <div className="relative">
+                            <Lock size={15} className="absolute left-3 top-2.5 text-gray-400" />
+                            <input
+                              type={showConfirmPassword ? 'text' : 'password'}
+                              required
+                              autoComplete="new-password"
+                              placeholder="Re-enter temporary password"
+                              value={confirmPassword}
+                              onChange={(e) => {
+                                setConfirmPassword(e.target.value)
+                                setPasswordError(null)
+                              }}
+                              className={`w-full h-9 pl-9 pr-9 rounded-xl border font-bold text-gray-900 focus:outline-none ${
+                                confirmPassword.length > 0
+                                  ? passwordsMatch
+                                    ? 'border-emerald-400 focus:border-emerald-500'
+                                    : 'border-red-400 focus:border-red-500'
+                                  : 'border-gray-300 focus:border-[#5B3FD9]'
+                              }`}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowConfirmPassword((v) => !v)}
+                              title={showConfirmPassword ? 'Hide Confirm Password' : 'Show Confirm Password'}
+                              className="absolute right-2.5 top-2 text-gray-400 hover:text-gray-700 cursor-pointer"
+                            >
+                              {showConfirmPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Password Requirements & Match Indicator */}
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1 text-[11px]">
+                        {[
+                          { ok: pwValidation.minLength, label: '8+ characters' },
+                          { ok: pwValidation.hasUppercase, label: 'Uppercase (A–Z)' },
+                          { ok: pwValidation.hasLowercase, label: 'Lowercase (a–z)' },
+                          { ok: pwValidation.hasNumber, label: 'Number (0–9)' },
+                          { ok: pwValidation.hasSpecial, label: 'Special (!@#$%^&*)' },
+                          { ok: passwordsMatch, label: 'Passwords match' },
+                        ].map((req) => (
+                          <div
+                            key={req.label}
+                            className={`flex items-center gap-1.5 font-semibold ${
+                              req.ok ? 'text-emerald-700' : 'text-gray-400'
+                            }`}
+                          >
+                            <CheckCircle2
+                              size={13}
+                              className={req.ok ? 'text-emerald-600 shrink-0' : 'text-gray-300 shrink-0'}
+                            />
+                            <span>{req.label}</span>
+                          </div>
+                        ))}
+                      </div>
+
+                      {passwordError && (
+                        <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold flex items-center gap-2">
+                          <AlertCircle size={15} className="text-red-600 shrink-0" />
+                          <span>{passwordError}</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ) : (
                 <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center gap-2">
                   <Sparkles size={16} className="text-amber-600 shrink-0" />
                   <span>
-                    <strong>Offline Employee Mode:</strong> Password validation will be skipped and no Supabase Auth account will be created. Employee record will be fully stored in Supabase and assignable to Work Orders.
+                    <strong>Offline Employee Mode:</strong> No password is required and no authentication account will be created. The employee will be saved in the Team Directory and can be assigned to Work Orders.
                   </span>
                 </div>
               )}
@@ -488,8 +853,12 @@ export function AddTeamMemberWizardModal({
           {step === 3 && (
             <div className="space-y-4 animate-in fade-in duration-150">
               <div>
-                <h3 className="text-base font-extrabold text-[#111827]">Their Contact & Login</h3>
-                <p className="text-xs text-gray-500 mt-0.5">Enter basic contact details and security credentials.</p>
+                <h3 className="text-base font-extrabold text-[#111827]">
+                  Their Contact Details
+                </h3>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  Enter full name, phone number, and primary email address.
+                </p>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -539,7 +908,9 @@ export function AddTeamMemberWizardModal({
                 </div>
 
                 <div>
-                  <label className="block font-bold text-gray-700 mb-1">Alternate Phone (Optional)</label>
+                  <label className="block font-bold text-gray-700 mb-1">
+                    Alternate Phone (Optional)
+                  </label>
                   <div className="relative">
                     <Phone size={15} className="absolute left-3 top-2.5 text-gray-400" />
                     <input
@@ -560,7 +931,9 @@ export function AddTeamMemberWizardModal({
             <div className="space-y-6 animate-in fade-in duration-150">
               <div>
                 <h3 className="text-base font-extrabold text-[#111827]">Type & Role</h3>
-                <p className="text-xs text-gray-500 mt-0.5">Select organizational status and workspace permission role.</p>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  Select organizational status and workspace permission role.
+                </p>
               </div>
 
               {/* Section 1: Employee Type */}
@@ -631,7 +1004,7 @@ export function AddTeamMemberWizardModal({
                   {[
                     { key: 'administrator', label: 'Administrator' },
                     { key: 'manager', label: 'Manager' },
-                    { key: 'staff', label: 'Employee / Staff' },
+                    { key: 'photographer', label: 'Employee / Staff' },
                     { key: 'owner', label: 'Owner' },
                   ].map((ws) => (
                     <button
@@ -683,7 +1056,11 @@ export function AddTeamMemberWizardModal({
                   ).map(({ stage, title }) => {
                     const stageRoles = loadAllRoleConfigs()
                       .filter((r) => (r.production_stage || 'management') === stage)
-                      .filter((r) => !workRoleSearch || r.role_name.toLowerCase().includes(workRoleSearch.toLowerCase()))
+                      .filter(
+                        (r) =>
+                          !workRoleSearch ||
+                          r.role_name.toLowerCase().includes(workRoleSearch.toLowerCase())
+                      )
 
                     if (stageRoles.length === 0) return null
 
@@ -739,8 +1116,12 @@ export function AddTeamMemberWizardModal({
           {step === 5 && (
             <div className="space-y-6 animate-in fade-in duration-150">
               <div>
-                <h3 className="text-base font-extrabold text-[#111827]">Address & Compensation</h3>
-                <p className="text-xs text-gray-500 mt-0.5">Optional. You can fill this later from the employee profile.</p>
+                <h3 className="text-base font-extrabold text-[#111827]">
+                  Address & Compensation
+                </h3>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  Optional. You can fill this later from the employee profile.
+                </p>
               </div>
 
               {/* Section: Address */}
@@ -765,7 +1146,9 @@ export function AddTeamMemberWizardModal({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block font-extrabold text-gray-700 mb-1">Payment Type *</label>
+                    <label className="block font-extrabold text-gray-700 mb-1">
+                      Payment Type *
+                    </label>
                     <select
                       value={paymentType}
                       onChange={(e) => setPaymentType(e.target.value as PaymentType)}
@@ -781,7 +1164,9 @@ export function AddTeamMemberWizardModal({
                   </div>
 
                   <div>
-                    <label className="block font-extrabold text-gray-700 mb-1">Payment Status</label>
+                    <label className="block font-extrabold text-gray-700 mb-1">
+                      Payment Status
+                    </label>
                     <select
                       value={paymentStatus}
                       onChange={(e) => setPaymentStatus(e.target.value as PaymentStatus)}
@@ -809,92 +1194,124 @@ export function AddTeamMemberWizardModal({
             </div>
           )}
 
-          {/* STEP 6: REVIEW */}
+          {/* STEP 6: REVIEW (Never displays actual password) */}
           {step === 6 && (
             <div className="space-y-6 animate-in fade-in duration-150">
               <div>
                 <h3 className="text-base font-extrabold text-[#111827]">Review & Create</h3>
-                <p className="text-xs text-gray-500 mt-0.5">Verify all employee parameters before submitting.</p>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  Verify all employee parameters before submitting.
+                </p>
               </div>
 
               {/* Summary Card */}
               <div className="bg-gray-50 rounded-2xl p-5 border border-gray-200 space-y-3 text-xs">
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <span className="text-gray-400 font-bold block text-[10px] uppercase">Engagement</span>
+                    <span className="text-gray-400 font-bold block text-[10px] uppercase">
+                      Engagement
+                    </span>
                     <span className="font-extrabold text-gray-900 capitalize">
                       {engagement === 'in_house' ? 'In-house Staff' : 'Freelancer / Vendor'}
                     </span>
                   </div>
 
                   <div>
-                    <span className="text-gray-400 font-bold block text-[10px] uppercase">Dashboard Login</span>
+                    <span className="text-gray-400 font-bold block text-[10px] uppercase">
+                      Dashboard Login Method
+                    </span>
                     <span
                       className={`font-extrabold ${
                         hasLogin ? 'text-emerald-700' : 'text-amber-700'
                       }`}
                     >
-                      {hasLogin ? 'Yes, Create Login' : 'No, Offline Team Member'}
+                      {hasLogin
+                        ? loginMethod === 'invitation'
+                          ? 'Login enabled — Invitation pending'
+                          : 'Login enabled — Temporary password configured'
+                        : 'Login disabled — Offline team member'}
                     </span>
                   </div>
 
                   <div>
-                    <span className="text-gray-400 font-bold block text-[10px] uppercase">Full Name</span>
+                    <span className="text-gray-400 font-bold block text-[10px] uppercase">
+                      Full Name
+                    </span>
                     <span className="font-extrabold text-gray-900">{fullName}</span>
                   </div>
 
                   <div>
-                    <span className="text-gray-400 font-bold block text-[10px] uppercase">Phone Number</span>
+                    <span className="text-gray-400 font-bold block text-[10px] uppercase">
+                      Phone Number
+                    </span>
                     <span className="font-bold font-mono text-gray-800">{phone}</span>
                   </div>
 
                   <div>
-                    <span className="text-gray-400 font-bold block text-[10px] uppercase">Email Address</span>
+                    <span className="text-gray-400 font-bold block text-[10px] uppercase">
+                      Email Address
+                    </span>
                     <span className="font-bold text-gray-800">{email}</span>
                   </div>
 
                   <div>
-                    <span className="text-gray-400 font-bold block text-[10px] uppercase">Alternate Phone</span>
+                    <span className="text-gray-400 font-bold block text-[10px] uppercase">
+                      Alternate Phone
+                    </span>
                     <span className="font-medium text-gray-600">{altPhone || '—'}</span>
                   </div>
 
                   <div>
-                    <span className="text-gray-400 font-bold block text-[10px] uppercase">Employee Type</span>
+                    <span className="text-gray-400 font-bold block text-[10px] uppercase">
+                      Employee Type
+                    </span>
                     <span className="font-extrabold text-purple-700">{employeeType}</span>
                   </div>
 
                   <div>
-                    <span className="text-gray-400 font-bold block text-[10px] uppercase">Status</span>
+                    <span className="text-gray-400 font-bold block text-[10px] uppercase">
+                      Status
+                    </span>
                     <span className="font-extrabold text-emerald-700 capitalize">{status}</span>
                   </div>
 
-                  <div className="col-span-2">
-                    <span className="text-gray-400 font-bold block text-[10px] uppercase">Workspace Role</span>
+                  <div className="sm:col-span-2">
+                    <span className="text-gray-400 font-bold block text-[10px] uppercase">
+                      Workspace Role
+                    </span>
                     <span className="font-extrabold text-[#5B3FD9] text-sm uppercase">
                       {workspaceRole} ({currentRoleObj.department})
                     </span>
                   </div>
 
                   <div>
-                    <span className="text-gray-400 font-bold block text-[10px] uppercase">Payment Type</span>
+                    <span className="text-gray-400 font-bold block text-[10px] uppercase">
+                      Payment Type
+                    </span>
                     <span className="font-bold text-gray-800">{paymentType}</span>
                   </div>
 
                   <div>
-                    <span className="text-gray-400 font-bold block text-[10px] uppercase">Payment Status</span>
+                    <span className="text-gray-400 font-bold block text-[10px] uppercase">
+                      Payment Status
+                    </span>
                     <span className="font-bold text-gray-800">{paymentStatus}</span>
                   </div>
 
                   {address && (
-                    <div className="col-span-2">
-                      <span className="text-gray-400 font-bold block text-[10px] uppercase">Address</span>
+                    <div className="sm:col-span-2">
+                      <span className="text-gray-400 font-bold block text-[10px] uppercase">
+                        Address
+                      </span>
                       <span className="font-medium text-gray-700">{address}</span>
                     </div>
                   )}
 
                   {notes && (
-                    <div className="col-span-2">
-                      <span className="text-gray-400 font-bold block text-[10px] uppercase">Notes</span>
+                    <div className="sm:col-span-2">
+                      <span className="text-gray-400 font-bold block text-[10px] uppercase">
+                        Notes
+                      </span>
                       <span className="font-medium text-gray-600">{notes}</span>
                     </div>
                   )}
@@ -905,12 +1322,18 @@ export function AddTeamMemberWizardModal({
               {hasLogin ? (
                 <div className="p-4 rounded-2xl bg-purple-50 border border-purple-200 text-[#5B3FD9] text-xs font-bold flex items-center gap-2">
                   <CheckCircle2 size={18} className="shrink-0" />
-                  <span>A dashboard login will be created using the above email address.</span>
+                  <span>
+                    {loginMethod === 'invitation'
+                      ? `Login enabled — An email invitation link will be sent to ${email} so the employee can set their own password.`
+                      : `Login enabled — Temporary password has been securely configured and validated for ${email}.`}
+                  </span>
                 </div>
               ) : (
                 <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-bold flex items-center gap-2">
                   <UserX size={18} className="shrink-0 text-amber-700" />
-                  <span>This employee will be created without dashboard login.</span>
+                  <span>
+                    Login disabled — Offline team member. Will be saved to Team Directory and assignable to Work Orders without a login account.
+                  </span>
                 </div>
               )}
             </div>

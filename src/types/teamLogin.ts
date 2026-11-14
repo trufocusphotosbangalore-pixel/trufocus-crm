@@ -65,6 +65,10 @@ export interface UserAccount {
   account_status: AccountStatus
   status?: AccountStatus
   login_enabled: boolean
+  login_method?: 'invitation' | 'temporary_password' | 'offline'
+  invitation_status?: 'invitation_sent' | 'invitation_pending' | 'invitation_failed' | 'active' | 'none'
+  invitation_sent_at?: string | null
+  invitation_error?: string | null
   is_active?: boolean
   last_login_at: string | null
   last_logout_at?: string | null

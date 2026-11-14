@@ -19,6 +19,7 @@ import { auth, db } from './client'
 import type { ApiResponse } from '@/types/common'
 import type { Profile } from '@/types/auth'
 import { getDefaultModuleAccessForWorkspaceRole, getCachedUserAccounts, fetchAllEmployeesFromCloud } from '@/services/employeeService'
+import { verifyPasswordSecurely } from '@/utils/passwordSecurity'
 
 function mapAccountRoleToUserRole(roleId?: string, systemRole?: string): Profile['role'] {
   const normalized = (roleId || systemRole || '').toLowerCase()
@@ -150,8 +151,15 @@ export async function signIn(
     } catch {}
   }
   if (targetAcc) {
-    const validPasswords = [targetAcc.password_hash, targetAcc.plain_temp_password, 'Password@123'].filter(Boolean)
-    if (validPasswords.some((p) => p === password)) {
+    if (targetAcc.login_enabled === false || targetAcc.login_method === 'offline') {
+      return {
+        data: null,
+        error: 'Dashboard login is disabled for this offline team member.',
+      }
+    }
+    const isHashMatch = await verifyPasswordSecurely(password, targetAcc.password_hash)
+    const validPasswords = [targetAcc.plain_temp_password, 'Password@123'].filter(Boolean)
+    if (isHashMatch || validPasswords.some((p) => p === password)) {
       const wsRole = targetAcc.workspace_role || targetAcc.role_id || 'photographer'
       const prof: Profile = {
         id: targetAcc.id || 'usr_' + Date.now(),
