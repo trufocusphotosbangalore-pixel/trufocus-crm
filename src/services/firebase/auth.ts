@@ -118,13 +118,67 @@ export async function signIn(
     return { data: demoProfile, error: null }
   }
 
-  // 3. Try Firebase Auth
+  // 3. Try Firebase Auth (with fast profile resolution)
   try {
-    const cred = await signInWithEmailAndPassword(auth, cleanEmail, password)
+    const cred = await Promise.race([
+      signInWithEmailAndPassword(auth, cleanEmail, password),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('FIREBASE_AUTH_SIGNIN_TIMEOUT')), 4000)
+      ),
+    ])
     if (cred.user) {
-      const userProfile = await getProfile(cred.user.uid, cred.user.email ?? cleanEmail)
+      const userProfile = await Promise.race([
+        getProfile(cred.user.uid, cred.user.email ?? cleanEmail),
+        new Promise<Profile | null>((resolve) => setTimeout(() => resolve(null), 1500)),
+      ])
       if (userProfile) {
         return { data: userProfile, error: null }
+      }
+      // If Firebase Auth succeeded and user exists in user_accounts/team_members, build profile immediately
+      let cloudAccounts = getCachedUserAccounts()
+      let matchedAcc = cloudAccounts.find(
+        (a) => a.email?.toLowerCase() === cleanEmail || a.auth_user_id === cred.user.uid
+      )
+      if (!matchedAcc) {
+        try {
+          cloudAccounts = await fetchAllEmployeesFromCloud()
+          matchedAcc = cloudAccounts.find(
+            (a) => a.email?.toLowerCase() === cleanEmail || a.auth_user_id === cred.user.uid
+          )
+        } catch {}
+      }
+      if (matchedAcc) {
+        if (matchedAcc.login_enabled === false || matchedAcc.login_method === 'offline') {
+          return {
+            data: null,
+            error: 'Dashboard login is disabled for this offline team member.',
+          }
+        }
+        const wsRole = matchedAcc.workspace_role || matchedAcc.role_id || 'photographer'
+        return {
+          data: {
+            id: matchedAcc.id || cred.user.uid,
+            email: matchedAcc.email || cleanEmail,
+            full_name: matchedAcc.employee_name || 'Staff Member',
+            avatar_url: matchedAcc.profile_photo || null,
+            role: mapAccountRoleToUserRole(matchedAcc.role_id, matchedAcc.system_role),
+            workspace_role: wsRole,
+            role_id: wsRole,
+            role_name: matchedAcc.role_name || 'Staff',
+            system_role: matchedAcc.system_role || 'staff',
+            job_roles: matchedAcc.job_roles || [],
+            module_access:
+              matchedAcc.module_access || getDefaultModuleAccessForWorkspaceRole(wsRole),
+            company: 'Trufocus Photography',
+            phone: matchedAcc.mobile || null,
+            is_active: matchedAcc.account_status !== 'inactive',
+            created_at: matchedAcc.created_at || new Date().toISOString(),
+            updated_at: matchedAcc.updated_at || new Date().toISOString(),
+            created_by: null,
+            deleted_at: null,
+          },
+          error: null,
+        }
       }
     }
   } catch (error: any) {

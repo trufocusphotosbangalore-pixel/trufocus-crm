@@ -1,6 +1,6 @@
-﻿import { initializeApp, getApps, getApp } from 'firebase/app'
+import { initializeApp, getApps, getApp } from 'firebase/app'
 import { getAuth, inMemoryPersistence, setPersistence, type Auth } from 'firebase/auth'
-import { getFirestore } from 'firebase/firestore'
+import { getFirestore, initializeFirestore, type Firestore } from 'firebase/firestore'
 import { getStorage } from 'firebase/storage'
 
 export const firebaseConfig = {
@@ -14,7 +14,18 @@ export const firebaseConfig = {
 
 export const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig)
 export const auth = getAuth(app)
-export const db = getFirestore(app)
+
+function createSafeFirestore(): Firestore {
+  try {
+    return initializeFirestore(app, {
+      ignoreUndefinedProperties: true,
+    })
+  } catch {
+    return getFirestore(app)
+  }
+}
+
+export const db = createSafeFirestore()
 export const storage = getStorage(app)
 
 let provisioningAuthInstance: Auth | null = null

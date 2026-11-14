@@ -46,6 +46,12 @@
   force = true
 
 [[redirects]]
+  from = "/api/employees/provision"
+  to = "/.netlify/functions/employee-provision"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/*"
   to = "/index.html"
   status = 200

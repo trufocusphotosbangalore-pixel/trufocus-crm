@@ -144,10 +144,44 @@ async function writeCloudDoc(collectionName, docId, recordData) {
   return res.statusCode === 200;
 }
 
+async function listCloudDocs(collectionName, pageSize = 300) {
+  const url = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/${encodeURIComponent(
+    collectionName
+  )}?pageSize=${pageSize}`;
+  const res = await httpsJsonRequest(url, 'GET');
+  if (res.statusCode !== 200 || !Array.isArray(res.json?.documents)) return [];
+  const results = [];
+  for (const docJson of res.json.documents) {
+    const docId = docJson.name ? docJson.name.split('/').pop() : undefined;
+    const parsed = fromFirestoreDocument(docJson);
+    if (!parsed) continue;
+    const unwrapped =
+      parsed.data !== undefined && parsed.data !== null && typeof parsed.data === 'object' && !Array.isArray(parsed.data)
+        ? { id: docId || parsed.id, ...parsed.data }
+        : { id: docId || parsed.id, ...parsed };
+    results.push(unwrapped);
+  }
+  return results;
+}
+
+async function deleteCloudDoc(collectionName, docId) {
+  const url = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/${encodeURIComponent(
+    collectionName
+  )}/${encodeURIComponent(docId)}`;
+  const res = await httpsJsonRequest(url, 'DELETE');
+  return res.statusCode === 200 || res.statusCode === 404;
+}
+
 module.exports = {
   FIREBASE_PROJECT_ID,
   httpsJsonRequest,
+  toFirestoreValue,
+  fromFirestoreValue,
+  fromFirestoreDocument,
   readCloudDoc,
   writeCloudDoc,
+  listCloudDocs,
+  deleteCloudDoc,
 };
+
 

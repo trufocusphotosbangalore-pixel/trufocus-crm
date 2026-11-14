@@ -136,3 +136,4 @@ export function generateCryptographicPassword(length = 12): string {
 
   return chars.join('')
 }
+

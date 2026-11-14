@@ -21,9 +21,11 @@ import {
   KeyRound,
   AlertCircle,
   Wand2,
+  RefreshCw,
 } from 'lucide-react'
 import {
   createEmployeeInCloud,
+  generateEmployeeId,
   generateEmployeeIdFromCloud,
   getDefaultModuleAccessForWorkspaceRole,
 } from '@/services/employeeService'
@@ -131,6 +133,8 @@ export function AddTeamMemberWizardModal({
   const [paymentType, setPaymentType] = useState<PaymentType>('Monthly Salary')
   const [paymentStatus, setPaymentStatus] = useState<PaymentStatus>('Active')
   const [notes, setNotes] = useState('')
+  const [submitError, setSubmitError] = useState<{ message: string; traceId: string } | null>(null)
+  const [submissionRequestId, setSubmissionRequestId] = useState<string>('')
 
   // Auto set defaults on open
   useEffect(() => {
@@ -156,6 +160,8 @@ export function AddTeamMemberWizardModal({
       setPaymentType('Monthly Salary')
       setPaymentStatus('Active')
       setNotes('')
+      setSubmitError(null)
+      setSubmissionRequestId(`REQ-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`)
     }
   }, [isOpen])
 
@@ -248,7 +254,7 @@ export function AddTeamMemberWizardModal({
     setStep((prev) => Math.max(prev - 1, 1))
   }
 
-  const handleCreate = async () => {
+  const handleCreate = async (isRetry = false) => {
     if (isSubmitting) return
 
     // Final guard for temporary password mode before submitting
@@ -262,13 +268,25 @@ export function AddTeamMemberWizardModal({
       }
     }
 
+    const traceId = `TRC-${Date.now()}`
+    setSubmitError(null)
     setIsSubmitting(true)
+
     try {
-      const generatedEmpId = await generateEmployeeIdFromCloud()
+      const generatedEmpId = await Promise.race([
+        generateEmployeeIdFromCloud(),
+        new Promise<string>((resolve) => setTimeout(() => resolve(generateEmployeeId()), 1500)),
+      ])
       const wsRole = workspaceRole
 
       const employmentType: EmploymentType =
-        engagement === 'in_house' ? 'in_house' : 'freelancer'
+        employeeType === 'Vendor'
+          ? 'vendor'
+          : engagement === 'freelancer' || employeeType === 'Freelancer'
+          ? 'freelancer'
+          : employeeType === 'Intern'
+          ? 'intern'
+          : 'in_house'
 
       const allRoleConfigs = loadAllRoleConfigs()
       const selectedRoleNames = Array.from(selectedWorkRoleIds).map((idOrName) => {
@@ -280,15 +298,19 @@ export function AddTeamMemberWizardModal({
         return found ? found.role_name : idOrName
       })
 
-      const createdEmp = await createEmployeeInCloud(
+      const creationPromise = createEmployeeInCloud(
         {
           employee_id: generatedEmpId,
           employee_name: fullName.trim(),
+          full_name: fullName.trim(),
           email: email.trim().toLowerCase(),
+          email_address: email.trim().toLowerCase(),
           mobile: phone.trim(),
+          mobile_number: phone.trim(),
+          alternate_mobile: altPhone.trim(),
           username: email.trim().toLowerCase().split('@')[0],
           role_id: wsRole,
-          role_name: wsRole.toUpperCase(),
+          role_name: wsRole.replace(/_/g, ' ').toUpperCase(),
           workspace_role: wsRole,
           department:
             wsRole === 'owner'
@@ -300,12 +322,18 @@ export function AddTeamMemberWizardModal({
               : 'Operations',
           employment_type: employmentType,
           team_type: employmentType,
+          employee_type: employeeType,
+          employment_status: status,
           specializations: selectedRoleNames,
           job_roles: selectedRoleNames,
-          account_status: status === 'active' ? 'active' : 'inactive',
+          account_status: status === 'inactive' ? 'inactive' : 'active',
+          address: address.trim(),
+          payment_type: paymentType,
+          payment_status: paymentStatus,
+          notes: notes.trim(),
           login_enabled: hasLogin,
           login_method: hasLogin ? loginMethod : 'offline',
-          // Never pass plain-text password in data payload;employeeService hashes options.authPassword
+          // Never pass plain-text password in data payload; employeeService hashes options.authPassword
           password_hash: '',
           tenant_id: 'studio_main',
           system_role:
@@ -322,8 +350,27 @@ export function AddTeamMemberWizardModal({
           loginMethod: hasLogin ? loginMethod : 'offline',
           authPassword:
             hasLogin && loginMethod === 'temporary_password' ? password : undefined,
+          requestId: submissionRequestId,
+          allowIdempotentRetry: isRetry,
+          workRoles: Array.from(selectedWorkRoleIds),
+          traceId,
         }
       )
+
+      const createdEmp = await Promise.race([
+        creationPromise,
+        new Promise<never>((_, reject) =>
+          setTimeout(
+            () =>
+              reject(
+                new Error(
+                  'REQUEST_TIMEOUT:Server took longer than 10 seconds to respond. Click Retry to safely complete creation.'
+                )
+              ),
+            10000
+          )
+        ),
+      ])
 
       // Clear sensitive password state from memory immediately
       setPassword('')
@@ -337,7 +384,7 @@ export function AddTeamMemberWizardModal({
       }
 
       if (!hasLogin) {
-        toast.success(`Added ${fullName} to Team Directory (Offline team member)!`)
+        toast.success(`Team Member Created Successfully — Added ${fullName} to Team Directory!`)
       } else if (loginMethod === 'invitation') {
         if (createdEmp.invitation_status === 'invitation_failed' || createdEmp.invitation_error) {
           toast.error(
@@ -347,31 +394,40 @@ export function AddTeamMemberWizardModal({
           )
         } else {
           toast.success(
-            `Created login for ${fullName} and sent password-setup invitation to ${email.trim().toLowerCase()}!`
+            `Team Member Created Successfully — Sent password-setup invitation to ${email.trim().toLowerCase()}!`
           )
         }
       } else {
-        toast.success(`Added ${fullName} with temporary password configured!`)
+        toast.success(
+          `Team Member Created Successfully — ${fullName} can now log in with their configured password!`
+        )
       }
 
       onSaved()
       onClose()
     } catch (err: any) {
-      console.error('Failed to create team member:', err)
+      console.error(`[CREATE_FLOW][${traceId}] Failed to create team member:`, err)
       const msg = err?.message || ''
+      let displayMsg = 'Failed to create team member. Please try again.'
       if (msg.includes('EMPLOYEE_DUPLICATE_EMAIL')) {
-        toast.error(`An employee with email "${email}" already exists.`)
+        displayMsg = `An employee with email "${email}" already exists in the Team Directory.`
       } else if (msg.includes('EMPLOYEE_DUPLICATE_MOBILE')) {
-        toast.error(`An employee with phone "${phone}" already exists.`)
+        displayMsg = `An employee with mobile number "${phone}" already exists in the Team Directory.`
       } else if (msg.includes('EMPLOYEE_PASSWORD_WEAK')) {
-        toast.error(msg.replace('EMPLOYEE_PASSWORD_WEAK:', ''))
+        displayMsg = msg.replace('EMPLOYEE_PASSWORD_WEAK:', '')
         setStep(2)
       } else if (msg.includes('EMPLOYEE_LOGIN_PASSWORD_REQUIRED')) {
-        toast.error('Please enter a temporary password or select "Send Invitation" in Step 2.')
+        displayMsg = 'Please enter a temporary password or select "Send Invitation" in Step 2.'
         setStep(2)
-      } else {
-        toast.error(msg || 'Failed to create team member. Please try again.')
+      } else if (msg.includes('AUTH_PROVISION_FAILED')) {
+        displayMsg = msg.replace(/^AUTH_PROVISION_FAILED:[^:]*:?/, '') || 'Authentication account creation failed.'
+      } else if (msg.includes('REQUEST_TIMEOUT:')) {
+        displayMsg = msg.replace('REQUEST_TIMEOUT:', '')
+      } else if (msg) {
+        displayMsg = msg
       }
+      setSubmitError({ message: displayMsg, traceId })
+      toast.error(displayMsg)
     } finally {
       setIsSubmitting(false)
     }
@@ -1336,6 +1392,29 @@ export function AddTeamMemberWizardModal({
                   </span>
                 </div>
               )}
+
+              {submitError && (
+                <div className="p-4 rounded-2xl bg-red-50 border border-red-200 text-red-900 text-xs flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    <AlertCircle size={18} className="shrink-0 text-red-600 mt-0.5" />
+                    <div>
+                      <p className="font-extrabold text-red-800">Creation Could Not Complete</p>
+                      <p className="font-semibold text-red-700 mt-0.5">{submitError.message}</p>
+                      <p className="text-[11px] font-mono text-red-500 mt-1">
+                        Reference ID: {submitError.traceId}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => handleCreate(true)}
+                    className="shrink-0 px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white font-extrabold text-xs flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw size={13} /> Retry Now
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1363,7 +1442,7 @@ export function AddTeamMemberWizardModal({
             <button
               type="button"
               disabled={isSubmitting}
-              onClick={handleCreate}
+              onClick={() => handleCreate(Boolean(submitError))}
               className="ui-button-text min-h-[44px] px-7 py-2.5 text-[15px] font-extrabold rounded-xl bg-[#5B3FD9] hover:bg-[#4C34C3] text-white flex items-center gap-2 shadow-lg shadow-[#5B3FD9]/25 transition-all cursor-pointer disabled:opacity-50"
             >
               <CheckCircle2 size={18} /> {isSubmitting ? 'Creating...' : 'Create Team Member'}

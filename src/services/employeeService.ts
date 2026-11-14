@@ -1,4 +1,4 @@
-import { supabase } from '@/services/supabase/client'
+import { supabase, restWriteDocument } from '@/services/supabase/client'
 import { db, getEmployeeProvisioningAuth } from '@/services/firebase/client'
 import {
   createUserWithEmailAndPassword,
@@ -385,11 +385,13 @@ export async function fetchAllEmployeesFromCloud(): Promise<UserAccount[]> {
     rawParsedAccounts.push(...unwrapEmployeeRow(row))
   }
 
-  // Deduplicate by employee ID/email/id, keeping the record with the latest updated_at timestamp
+  // Deduplicate by normalized email, employee_id, or id, keeping the record with the latest updated_at timestamp
+  // while preserving password_hash and auth_user_id from cloud records when merging with localStorage backups
   const uniqueMap = new Map<string, UserAccount>()
   for (const account of rawParsedAccounts) {
     if (!account) continue
-    const primaryKey = account.id || account.email || account.employee_id
+    const emailNorm = (account.email || '').trim().toLowerCase()
+    const primaryKey = emailNorm || account.employee_id || account.id
     if (!primaryKey) continue
     const existing = uniqueMap.get(primaryKey)
     if (!existing) {
@@ -397,8 +399,22 @@ export async function fetchAllEmployeesFromCloud(): Promise<UserAccount[]> {
     } else {
       const existingTime = new Date(existing.updated_at || existing.created_at || 0).getTime()
       const candidateTime = new Date(account.updated_at || account.created_at || 0).getTime()
+      const preservedHash = account.password_hash || existing.password_hash || ''
+      const preservedAuthUid = account.auth_user_id || existing.auth_user_id
       if (candidateTime >= existingTime) {
-        uniqueMap.set(primaryKey, account)
+        uniqueMap.set(primaryKey, {
+          ...existing,
+          ...account,
+          password_hash: preservedHash,
+          auth_user_id: preservedAuthUid,
+        })
+      } else {
+        uniqueMap.set(primaryKey, {
+          ...account,
+          ...existing,
+          password_hash: preservedHash,
+          auth_user_id: preservedAuthUid,
+        })
       }
     }
   }
@@ -599,9 +615,28 @@ export interface CreateEmployeeInCloudOptions {
   loginMethod?: 'invitation' | 'temporary_password' | 'offline'
   authPassword?: string
   skipLocalAudit?: boolean
+  requestId?: string
+  allowIdempotentRetry?: boolean
+  workRoles?: string[]
+  traceId?: string
 }
 
 const IN_FLIGHT_CREATES = new Set<string>()
+
+function raceTimeout<T>(promise: Promise<T>, ms: number, fallbackValue: T): Promise<T> {
+  return new Promise<T>((resolve) => {
+    const timer = setTimeout(() => resolve(fallbackValue), ms)
+    promise
+      .then((val) => {
+        clearTimeout(timer)
+        resolve(val)
+      })
+      .catch(() => {
+        clearTimeout(timer)
+        resolve(fallbackValue)
+      })
+  })
+}
 
 export async function createEmployeeInCloud(
   data: Omit<UserAccount, 'id' | 'last_login_at' | 'failed_attempts' | 'locked_until' | 'created_at' | 'updated_at'>,
@@ -609,10 +644,12 @@ export async function createEmployeeInCloud(
   options?: CreateEmployeeInCloudOptions
 ): Promise<UserAccount> {
   const emailKey = (data.email || '').trim().toLowerCase()
-  if (emailKey && IN_FLIGHT_CREATES.has(emailKey)) {
+  const traceId = options?.traceId || `TRC-${Date.now()}`
+
+  if (emailKey && IN_FLIGHT_CREATES.has(emailKey) && !options?.allowIdempotentRetry) {
     console.warn('[CREATE_FLOW] Duplicate in-flight employee creation blocked for:', emailKey)
-    const existingAccounts = await fetchAllEmployeesFromCloud()
-    const found = existingAccounts.find((a) => a.email.trim().toLowerCase() === emailKey)
+    const existingAccounts = getCachedUserAccounts()
+    const found = existingAccounts.find((a) => (a.email || '').trim().toLowerCase() === emailKey)
     if (found) return found
     throw new Error(`EMPLOYEE_CREATION_IN_PROGRESS:${data.email}`)
   }
@@ -621,19 +658,14 @@ export async function createEmployeeInCloud(
 
   try {
     console.log('[CREATE_FLOW] EmployeeService.createEmployee()', {
+      traceId,
       employee_name: data.employee_name,
       email: data.email,
       createdBy,
       loginRequired: options?.loginRequired,
       loginMethod: options?.loginMethod,
     })
-    esLog('CREATE', {
-      component: 'EmployeeService',
-      service: 'createEmployeeInCloud',
-      table: 'user_accounts',
-      query: 'fetchAllEmployeesFromCloud',
-    })
-    const existingAccounts = await fetchAllEmployeesFromCloud()
+
     const roles = loadAllRoleConfigs()
     const roleObj = roles.find(
       (r) => r.role_id === data.role_id || r.role_id === data.workspace_role
@@ -666,26 +698,6 @@ export async function createEmployeeInCloud(
       throw new Error(`EMPLOYEE_INVALID_WORKSPACE_ROLE:${rawWsRole}`)
     }
 
-    // Prevent duplicate creation on retry or duplicate email/mobile/ID
-    const existingMatch = existingAccounts.find(
-      (a) => emailKey && (a.email || '').trim().toLowerCase() === emailKey
-    )
-    if (existingMatch) {
-      throw new Error(`EMPLOYEE_DUPLICATE_EMAIL:${data.email}`)
-    }
-    if (
-      existingAccounts.some(
-        (a) =>
-          (a.mobile || '').replace(/\D/g, '') !== '' &&
-          (a.mobile || '').replace(/\D/g, '') === (data.mobile || '').replace(/\D/g, '')
-      )
-    ) {
-      throw new Error(`EMPLOYEE_DUPLICATE_MOBILE:${data.mobile}`)
-    }
-    if (existingAccounts.some((a) => a.employee_id === data.employee_id)) {
-      throw new Error(`EMPLOYEE_DUPLICATE_ID:${data.employee_id}`)
-    }
-
     // Validate password strictly when temporary_password mode is selected
     if (loginRequired && loginMethod === 'temporary_password') {
       if (providedPassword.length === 0) {
@@ -697,116 +709,16 @@ export async function createEmployeeInCloud(
       }
     }
 
-    let authUserId: string | undefined = data.auth_user_id
-    let passwordHashToStore = ''
-    let invitationStatus: UserAccount['invitation_status'] = loginRequired
-      ? loginMethod === 'invitation'
-        ? 'invitation_pending'
-        : 'active'
-      : 'none'
-    let invitationSentAt: string | null = null
-    let invitationError: string | null = null
+    const effectivePassword = loginRequired
+      ? loginMethod === 'temporary_password'
+        ? providedPassword
+        : generateCryptographicPassword(16)
+      : ''
 
-    if (loginRequired) {
-      const effectivePassword =
-        loginMethod === 'temporary_password'
-          ? providedPassword
-          : generateCryptographicPassword(16)
+    const passwordHashToStore = loginRequired
+      ? await hashPasswordSecurely(effectivePassword)
+      : ''
 
-      passwordHashToStore = await hashPasswordSecurely(effectivePassword)
-
-      console.log('[CREATE_FLOW] Provisioning authentication user', {
-        email: emailKey,
-        loginMethod,
-      })
-
-      // 1. Provision user in Firebase Auth using isolated secondary app instance
-      try {
-        const secAuth = await getEmployeeProvisioningAuth()
-        try {
-          const cred = await createUserWithEmailAndPassword(
-            secAuth,
-            emailKey,
-            effectivePassword
-          )
-          if (cred?.user?.uid) {
-            authUserId = cred.user.uid
-          }
-        } catch (fbErr: any) {
-          const fbCode = fbErr?.code || ''
-          if (fbCode === 'auth/email-already-in-use') {
-            console.log(
-              '[CREATE_FLOW] Firebase Auth account already exists for email; reusing without duplicate creation:',
-              emailKey
-            )
-          } else {
-            console.warn('[CREATE_FLOW] Firebase Auth provisioning warning:', fbErr?.message)
-          }
-        }
-
-        // If Send Invitation mode was chosen, trigger official password-setup email link
-        if (loginMethod === 'invitation') {
-          try {
-            await sendPasswordResetEmail(secAuth, emailKey)
-            invitationStatus = 'invitation_sent'
-            invitationSentAt = new Date().toISOString()
-          } catch (inviteErr: any) {
-            console.warn(
-              '[CREATE_FLOW] Invitation email dispatch warning:',
-              inviteErr?.message
-            )
-            invitationStatus = 'invitation_failed'
-            invitationError =
-              inviteErr?.message ||
-              'Email invitation service could not dispatch the setup link at this moment.'
-          }
-        }
-
-        await firebaseSignOut(secAuth).catch(() => {})
-      } catch (secEx: any) {
-        console.warn('[CREATE_FLOW] Secondary Auth instance warning:', secEx?.message)
-      }
-
-      // 2. Also provision in Supabase Auth if configured
-      try {
-        const { data: authData, error: authError } = await supabase.auth.signUp({
-          email: emailKey,
-          password: effectivePassword,
-          options: {
-            data: {
-              full_name: data.employee_name,
-              username: data.username,
-              workspace_role: wsRole,
-              system_role:
-                wsRole === 'owner' || wsRole === 'administrator'
-                  ? 'admin'
-                  : wsRole === 'manager'
-                  ? 'manager'
-                  : 'staff',
-            },
-          },
-        })
-
-        if (!authError && authData?.user?.id && !authUserId) {
-          authUserId = authData.user.id
-        }
-        if (loginMethod === 'invitation' && invitationStatus !== 'invitation_sent') {
-          const { error: resetErr } = await supabase.auth.resetPasswordForEmail(emailKey, {
-            redirectTo:
-              typeof window !== 'undefined'
-                ? `${window.location.origin}/reset-password`
-                : undefined,
-          })
-          if (!resetErr) {
-            invitationStatus = 'invitation_sent'
-            invitationSentAt = new Date().toISOString()
-            invitationError = null
-          }
-        }
-      } catch {}
-    }
-
-    const newId = authUserId || 'acc_' + Date.now()
     const systemRoleValue =
       wsRole === 'owner' || wsRole === 'administrator'
         ? 'admin'
@@ -816,7 +728,213 @@ export async function createEmployeeInCloud(
     const moduleAccessValue =
       data.module_access || getDefaultModuleAccessForWorkspaceRole(wsRole)
 
+    // ─── PRIMARY PATH: Serverless Provisioning Endpoint (/api/employees/provision) ───
+    if (typeof window !== 'undefined' && typeof fetch === 'function') {
+      try {
+        const controller = new AbortController()
+        const timer = setTimeout(() => controller.abort(), 6500)
+        const res = await fetch('/api/employees/provision', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Trace-Id': traceId,
+          },
+          body: JSON.stringify({
+            employee: {
+              ...data,
+              email: emailKey,
+              role_id: wsRole,
+              role_name: roleObj?.role_name || wsRole.replace(/_/g, ' ').toUpperCase(),
+              workspace_role: wsRole,
+              employment_type: empType,
+              team_type: empType,
+              specializations: opRoles,
+              job_roles: opRoles,
+              system_role: systemRoleValue,
+              module_access: moduleAccessValue,
+            },
+            loginRequired,
+            loginMethod,
+            authPassword: effectivePassword,
+            passwordHash: passwordHashToStore,
+            workRoles: options?.workRoles || opRoles,
+            createdBy,
+            requestId: options?.requestId || traceId,
+            allowIdempotentRetry: Boolean(options?.allowIdempotentRetry),
+          }),
+          signal: controller.signal,
+        })
+        clearTimeout(timer)
+
+        const contentType = res.headers.get('content-type') || ''
+        if (contentType.includes('application/json')) {
+          const json = await res.json()
+          if (res.ok && json?.ok && json?.employee) {
+            const provisioned: UserAccount = {
+              ...json.employee,
+              plain_temp_password: undefined,
+            }
+            const currentCached = getCachedUserAccounts().filter(
+              (a) =>
+                a.id !== provisioned.id &&
+                (a.email || '').trim().toLowerCase() !== emailKey &&
+                a.employee_id !== provisioned.employee_id
+            )
+            const updatedAccounts = [provisioned, ...currentCached]
+            EMPLOYEES_CACHE = updatedAccounts
+            saveLocalAccountsBackup(updatedAccounts)
+            broadcastEmployeeSyncEvent()
+
+            if (!options?.skipLocalAudit) {
+              logLoginAudit(
+                'Account Created',
+                createdBy,
+                data.username,
+                loginRequired
+                  ? `Created user login (${loginMethod}) for ${provisioned.employee_name} (${provisioned.employee_id})`
+                  : `Created offline team member ${provisioned.employee_name} (${provisioned.employee_id})`
+              )
+            }
+
+            console.log('[CREATE_FLOW] Employee creation completed via serverless provisioner', {
+              traceId,
+              id: provisioned.id,
+              employee_id: provisioned.employee_id,
+              login_enabled: provisioned.login_enabled,
+              login_method: provisioned.login_method,
+            })
+            return provisioned
+          }
+
+          if (!res.ok && json?.error_code) {
+            throw new Error(`${json.error_code}:${json.message || ''}`)
+          }
+        }
+      } catch (srvErr: any) {
+        const srvMsg = srvErr?.message || ''
+        if (
+          srvMsg.startsWith('EMPLOYEE_DUPLICATE_') ||
+          srvMsg.startsWith('EMPLOYEE_LOGIN_PASSWORD_') ||
+          srvMsg.startsWith('EMPLOYEE_PASSWORD_') ||
+          srvMsg.startsWith('AUTH_PROVISION_FAILED') ||
+          srvMsg.startsWith('EMPLOYEE_NAME_') ||
+          srvMsg.startsWith('EMPLOYEE_EMAIL_')
+        ) {
+          throw srvErr
+        }
+        console.warn('[CREATE_FLOW] Serverless provisioner fallback triggered:', srvMsg)
+      }
+    }
+
+    // ─── FALLBACK PATH: Direct Client + REST Provisioning with Strict Timeouts ───
+    esLog('CREATE', {
+      component: 'EmployeeService',
+      service: 'createEmployeeInCloud',
+      table: 'user_accounts',
+      query: 'fetchAllEmployeesFromCloud',
+    })
+    const existingAccounts = await raceTimeout(
+      fetchAllEmployeesFromCloud(),
+      2500,
+      getCachedUserAccounts()
+    )
+
+    // Prevent duplicate creation on retry or duplicate email/mobile/ID
+    const existingMatch = existingAccounts.find(
+      (a) => emailKey && (a.email || '').trim().toLowerCase() === emailKey
+    )
+    if (existingMatch) {
+      if (
+        options?.allowIdempotentRetry ||
+        (options?.requestId && existingMatch.request_id === options.requestId)
+      ) {
+        return existingMatch
+      }
+      throw new Error(`EMPLOYEE_DUPLICATE_EMAIL:${data.email}`)
+    }
+    if (
+      existingAccounts.some(
+        (a) =>
+          (a.mobile || '').replace(/\D/g, '') !== '' &&
+          (a.mobile || '').replace(/\D/g, '') === (data.mobile || '').replace(/\D/g, '')
+      )
+    ) {
+      throw new Error(`EMPLOYEE_DUPLICATE_MOBILE:${data.mobile}`)
+    }
+
+    let resolvedEmployeeId = data.employee_id
+    if (existingAccounts.some((a) => a.employee_id === resolvedEmployeeId)) {
+      const highestNum = existingAccounts.reduce((max, acc) => {
+        const num = parseInt(acc.employee_id?.replace(/\D/g, '') || '1000', 10)
+        return num > max ? num : max
+      }, 1006)
+      resolvedEmployeeId = `EMP-${highestNum + 1}`
+    }
+
+    let authUserId: string | undefined = data.auth_user_id
+    let invitationStatus: UserAccount['invitation_status'] = loginRequired
+      ? loginMethod === 'invitation'
+        ? 'invitation_pending'
+        : 'active'
+      : 'none'
+    let invitationSentAt: string | null = null
+    let invitationError: string | null = null
+
+    if (loginRequired) {
+      console.log('[CREATE_FLOW] Provisioning authentication user (client fallback)', {
+        traceId,
+        email: emailKey,
+        loginMethod,
+      })
+
+      try {
+        const secAuth = await raceTimeout(getEmployeeProvisioningAuth(), 2000, null as any)
+        if (secAuth) {
+          try {
+            const cred = await raceTimeout(
+              createUserWithEmailAndPassword(secAuth, emailKey, effectivePassword),
+              3000,
+              null as any
+            )
+            if (cred?.user?.uid) {
+              authUserId = cred.user.uid
+            }
+          } catch (fbErr: any) {
+            const fbCode = fbErr?.code || ''
+            if (fbCode === 'auth/email-already-in-use') {
+              console.log(
+                '[CREATE_FLOW] Firebase Auth account already exists for email; reusing without duplicate creation:',
+                emailKey
+              )
+            } else {
+              console.warn('[CREATE_FLOW] Firebase Auth provisioning warning:', fbErr?.message)
+            }
+          }
+
+          if (loginMethod === 'invitation') {
+            try {
+              await raceTimeout(sendPasswordResetEmail(secAuth, emailKey), 2500, undefined)
+              invitationStatus = 'invitation_sent'
+              invitationSentAt = new Date().toISOString()
+            } catch (inviteErr: any) {
+              invitationStatus = 'invitation_failed'
+              invitationError =
+                inviteErr?.message ||
+                'Email invitation service could not dispatch the setup link at this moment.'
+            }
+          }
+
+          await raceTimeout(firebaseSignOut(secAuth), 1000, undefined)
+        }
+      } catch (secEx: any) {
+        console.warn('[CREATE_FLOW] Secondary Auth instance warning:', secEx?.message)
+      }
+    }
+
+    const newId = authUserId || 'acc_' + Date.now()
+
     console.log('[CREATE_FLOW] Profile creation', {
+      traceId,
       newId,
       employee_name: data.employee_name,
       email: emailKey,
@@ -824,52 +942,49 @@ export async function createEmployeeInCloud(
       loginMethod,
     })
 
-    // Sync Profile doc to Firestore `profiles` collection so Firebase Auth signIn resolves roles & permissions
+    const profilePayload = {
+      id: newId,
+      email: emailKey,
+      full_name: data.employee_name,
+      avatar_url: data.profile_photo || null,
+      role:
+        systemRoleValue === 'admin'
+          ? 'admin'
+          : wsRole === 'sales_executive'
+          ? 'sales'
+          : wsRole === 'videographer'
+          ? 'videographer'
+          : wsRole === 'photo_editor' ||
+            wsRole === 'video_editor' ||
+            wsRole === 'album_designer'
+          ? 'editor'
+          : wsRole === 'finance'
+          ? 'finance'
+          : 'photographer',
+      workspace_role: wsRole,
+      role_id: wsRole,
+      role_name: roleObj?.role_name || wsRole.replace('_', ' ').toUpperCase(),
+      system_role: systemRoleValue,
+      job_roles: opRoles,
+      module_access: moduleAccessValue,
+      company: 'Trufocus Photography',
+      phone: data.mobile || null,
+      is_active: data.account_status !== 'inactive',
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      created_by: createdBy,
+      deleted_at: null,
+    }
+
     if (loginRequired) {
-      try {
-        await setDoc(
-          doc(db, 'profiles', newId),
-          {
-            id: newId,
-            email: emailKey,
-            full_name: data.employee_name,
-            avatar_url: data.profile_photo || null,
-            role:
-              systemRoleValue === 'admin'
-                ? 'admin'
-                : wsRole === 'sales_executive'
-                ? 'sales'
-                : wsRole === 'videographer'
-                ? 'videographer'
-                : wsRole === 'photo_editor' ||
-                  wsRole === 'video_editor' ||
-                  wsRole === 'album_designer'
-                ? 'editor'
-                : wsRole === 'finance'
-                ? 'finance'
-                : 'photographer',
-            workspace_role: wsRole,
-            role_id: wsRole,
-            role_name: roleObj?.role_name || wsRole.replace('_', ' ').toUpperCase(),
-            system_role: systemRoleValue,
-            job_roles: opRoles,
-            module_access: moduleAccessValue,
-            company: 'Trufocus Photography',
-            phone: data.mobile || null,
-            is_active: data.account_status !== 'inactive',
-            created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString(),
-            created_by: createdBy,
-            deleted_at: null,
-          },
-          { merge: true }
-        )
-      } catch {}
+      await raceTimeout(restWriteDocument('profiles', newId, profilePayload), 2500, false)
+      setDoc(doc(db, 'profiles', newId), profilePayload, { merge: true }).catch(() => {})
     }
 
     const newAccount: UserAccount = {
       ...data,
       id: newId,
+      employee_id: resolvedEmployeeId,
       email: emailKey,
       role_id: wsRole,
       role_name: roleObj?.role_name || wsRole.replace('_', ' ').toUpperCase(),
@@ -884,13 +999,14 @@ export async function createEmployeeInCloud(
       auth_user_id: loginRequired ? authUserId || newId : undefined,
       // SECURITY: Store only cryptographic hash; never store plain_temp_password
       password_hash: loginRequired ? passwordHashToStore : '',
-      plain_temp_password: undefined,
       login_enabled: loginRequired,
       login_method: loginMethod,
       invitation_status: invitationStatus,
       invitation_sent_at: invitationSentAt,
       invitation_error: invitationError,
       force_password_change: loginRequired,
+      request_id: options?.requestId || traceId,
+      created_by: createdBy,
       last_login_at: null,
       failed_attempts: 0,
       locked_until: null,
@@ -898,7 +1014,10 @@ export async function createEmployeeInCloud(
       updated_at: new Date().toISOString(),
     }
 
-    const updatedAccounts = [newAccount, ...existingAccounts]
+    const updatedAccounts = [
+      newAccount,
+      ...existingAccounts.filter((a) => a.id !== newAccount.id && a.email !== emailKey),
+    ]
     EMPLOYEES_CACHE = updatedAccounts
     saveLocalAccountsBackup(updatedAccounts)
     esLog('CREATE', {
@@ -908,8 +1027,18 @@ export async function createEmployeeInCloud(
       resultCount: updatedAccounts.length,
     })
 
-    // Persist employee record to Cloud DB (user_accounts & team_members)
-    await pushEmployeeToCloudDB(newAccount.id, newAccount)
+    // Persist employee record to Cloud DB (user_accounts & team_members) with hard timeout
+    const persisted = await raceTimeout(
+      pushEmployeeToCloudDB(newAccount.id, newAccount),
+      3500,
+      false
+    )
+    if (!persisted) {
+      await Promise.all([
+        restWriteDocument('user_accounts', newAccount.id, newAccount),
+        restWriteDocument('team_members', newAccount.id, newAccount),
+      ])
+    }
 
     broadcastEmployeeSyncEvent()
     if (!options?.skipLocalAudit) {
@@ -918,12 +1047,13 @@ export async function createEmployeeInCloud(
         createdBy,
         data.username,
         loginRequired
-          ? `Created user login (${loginMethod}) for ${data.employee_name} (${data.employee_id})`
-          : `Created offline team member ${data.employee_name} (${data.employee_id})`
+          ? `Created user login (${loginMethod}) for ${data.employee_name} (${newAccount.employee_id})`
+          : `Created offline team member ${data.employee_name} (${newAccount.employee_id})`
       )
     }
 
     console.log('[CREATE_FLOW] Employee creation completed', {
+      traceId,
       id: newAccount.id,
       employee_id: newAccount.employee_id,
       login_enabled: newAccount.login_enabled,

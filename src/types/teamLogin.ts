@@ -49,12 +49,21 @@ export interface UserAccount {
   email_address?: string
   mobile: string
   mobile_number?: string
+  alternate_mobile?: string
   password_hash: string
   plain_temp_password?: string // Exposed temporarily when generated/reset
   role_id: string
   role_name: string
   workspace_role: WorkspaceRole
   employment_type: EmploymentType
+  employee_type?: string
+  employment_status?: string
+  address?: string
+  payment_type?: string
+  payment_status?: string
+  notes?: string
+  request_id?: string | null
+  created_by?: string
   specializations: string[] // Skills only (does not control login permissions)
   tenant_id: string // SaaS Studio/Tenant ID for multi-studio isolation
   system_role: SystemRole
