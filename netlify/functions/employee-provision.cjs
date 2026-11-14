@@ -22,11 +22,12 @@ const CORS_HEADERS = {
 };
 
 function hashPasswordNode(password) {
-  const salt = 'trufocus_salt_2026_v1';
-  const digest = crypto
-    .pbkdf2Sync(password, salt, 10000, 32, 'sha256')
-    .toString('hex');
-  return `pbkdf2_sha256$10000$${salt}$${digest}`;
+  const trimmed = String(password || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('sha256$trufocus_v1$')) return trimmed;
+  const salted = `trufocus_crm_auth_salt_2026:${trimmed}`;
+  const hex = crypto.createHash('sha256').update(salted, 'utf8').digest('hex');
+  return `sha256$trufocus_v1$${hex}`;
 }
 
 function generateCryptoTempPassword() {
@@ -129,6 +130,73 @@ exports.handler = async (event) => {
     }
 
     const body = JSON.parse(event.body || '{}');
+    const queryAction = (event.queryStringParameters && event.queryStringParameters.action) || body.action || '';
+
+    if (queryAction === 'verify-login') {
+      const loginEmail = (body.email || '').trim().toLowerCase();
+      const loginPassword = String(body.password || '').trim();
+      const [uDocs, tDocs] = await Promise.all([
+        listCloudDocs('user_accounts'),
+        listCloudDocs('team_members'),
+      ]);
+      const allAccounts = [...tDocs, ...uDocs].filter((a) => a && typeof a === 'object');
+      const matched = allAccounts.find(
+        (a) =>
+          (a.email || '').trim().toLowerCase() === loginEmail ||
+          (a.username || '').trim().toLowerCase() === loginEmail
+      );
+      if (!matched) {
+        return {
+          statusCode: 401,
+          headers: CORS_HEADERS,
+          body: JSON.stringify({
+            ok: false,
+            authenticated: false,
+            error: 'Invalid email or password.',
+          }),
+        };
+      }
+      if (matched.login_enabled === false || matched.login_method === 'offline') {
+        return {
+          statusCode: 403,
+          headers: CORS_HEADERS,
+          body: JSON.stringify({
+            ok: false,
+            authenticated: false,
+            error: 'Dashboard login is disabled for this offline team member.',
+          }),
+        };
+      }
+      const computedHash = hashPasswordNode(loginPassword);
+      const isMatch =
+        matched.password_hash === computedHash ||
+        matched.password_hash === loginPassword ||
+        matched.plain_temp_password === loginPassword;
+
+      if (!isMatch) {
+        return {
+          statusCode: 401,
+          headers: CORS_HEADERS,
+          body: JSON.stringify({
+            ok: false,
+            authenticated: false,
+            error: 'Invalid email or password.',
+          }),
+        };
+      }
+
+      return {
+        statusCode: 200,
+        headers: CORS_HEADERS,
+        body: JSON.stringify({
+          ok: true,
+          authenticated: true,
+          auth_user_id: matched.auth_user_id || matched.id,
+          employee: { ...matched, password_hash: undefined, plain_temp_password: undefined },
+        }),
+      };
+    }
+
     const empData = body.employee || {};
     const loginRequired = Boolean(body.loginRequired ?? empData.login_enabled);
     const loginMethod = !loginRequired
@@ -293,7 +361,6 @@ exports.handler = async (event) => {
       } else {
         const errMsg = signUpRes.json?.error?.message || '';
         if (errMsg === 'EMAIL_EXISTS') {
-          // Try signing in with the provided password to retrieve the exact Firebase UID
           if (effectivePassword) {
             const signInUrl = `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(
               FIREBASE_API_KEY
@@ -311,8 +378,18 @@ exports.handler = async (event) => {
             authUserId =
               existingByEmail?.auth_user_id ||
               existingByEmail?.id ||
-              `usr_${crypto.createHash('md5').update(emailKey).digest('hex').slice(0, 16)}`;
+              `usr_${crypto.createHash('sha256').update(emailKey).digest('hex').slice(0, 20)}`;
           }
+        } else if (
+          errMsg === 'CONFIGURATION_NOT_FOUND' ||
+          errMsg === 'OPERATION_NOT_ALLOWED' ||
+          errMsg === 'ADMIN_ONLY_OPERATION'
+        ) {
+          // Project uses Firestore-backed SHA-256 Auth (`user_accounts` + `profiles`)
+          authUserId =
+            existingByEmail?.auth_user_id ||
+            existingByEmail?.id ||
+            `usr_${crypto.createHash('sha256').update(emailKey).digest('hex').slice(0, 20)}`;
         } else if (errMsg) {
           return {
             statusCode: 400,
@@ -339,10 +416,12 @@ exports.handler = async (event) => {
           invitationStatus = 'invitation_sent';
           invitationSentAt = new Date().toISOString();
         } else {
+          const oobErr = oobRes.json?.error?.message || '';
           invitationStatus = 'invitation_failed';
           invitationError =
-            oobRes.json?.error?.message ||
-            'Email invitation service could not dispatch the setup link.';
+            oobErr === 'CONFIGURATION_NOT_FOUND'
+              ? 'Email invitation provider (SMTP / Identity Toolkit) is not configured on this project. Please use "Set Temporary Password" to configure employee login credentials directly.'
+              : oobErr || 'Email invitation service could not dispatch the setup link.';
         }
       }
     }
