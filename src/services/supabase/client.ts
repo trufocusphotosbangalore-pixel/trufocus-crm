@@ -93,17 +93,40 @@ function fromFirestoreRestDoc(docJson: any): { id?: string; data: any } | null {
   return { id: docId, data: out }
 }
 
-export async function restListCollection(colName: string): Promise<any[]> {
+/** A cloud read that failed (as opposed to one that returned no rows). */
+export class FirestoreReadError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'FirestoreReadError'
+  }
+}
+
+/** Firebase login token for direct REST calls (required once security rules are on). */
+async function restAuthHeaders(): Promise<Record<string, string>> {
   try {
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 4000)
+    const token = await auth.currentUser?.getIdToken()
+    return token ? { Authorization: `Bearer ${token}` } : {}
+  } catch {
+    return {}
+  }
+}
+
+/**
+ * Lists a collection via REST. THROWS when the read fails (refused, offline,
+ * timeout) instead of returning [], so callers never mistake a failed read
+ * for an empty collection and overwrite real data.
+ */
+export async function restListCollection(colName: string): Promise<any[]> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 4000)
+  try {
     const res = await fetch(
       `${FIRESTORE_REST_BASE}/${encodeURIComponent(colName)}?pageSize=300`,
-      { method: 'GET', signal: controller.signal }
+      { method: 'GET', signal: controller.signal, headers: await restAuthHeaders() }
     )
-    clearTimeout(timer)
-    if (!res.ok) return []
+    if (!res.ok) throw new FirestoreReadError(`REST read of '${colName}' failed with HTTP ${res.status}`)
     const json = await res.json()
+    // A successful read of an empty collection has no `documents` field.
     if (!Array.isArray(json?.documents)) return []
     const list: any[] = []
     for (const rawDoc of json.documents) {
@@ -112,8 +135,8 @@ export async function restListCollection(colName: string): Promise<any[]> {
       list.push(unwrapRecordEnvelope(parsed.data, parsed.id))
     }
     return list
-  } catch {
-    return []
+  } finally {
+    clearTimeout(timer)
   }
 }
 
@@ -137,7 +160,7 @@ export async function restWriteDocument(
       `${FIRESTORE_REST_BASE}/${encodeURIComponent(colName)}/${encodeURIComponent(docId)}`,
       {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(await restAuthHeaders()) },
         body: JSON.stringify(fsBody),
         signal: controller.signal,
       }
@@ -155,7 +178,7 @@ export async function restDeleteDocument(colName: string, docId: string): Promis
     const timer = setTimeout(() => controller.abort(), 4000)
     const res = await fetch(
       `${FIRESTORE_REST_BASE}/${encodeURIComponent(colName)}/${encodeURIComponent(docId)}`,
-      { method: 'DELETE', signal: controller.signal }
+      { method: 'DELETE', signal: controller.signal, headers: await restAuthHeaders() }
     )
     clearTimeout(timer)
     return res.ok || res.status === 404

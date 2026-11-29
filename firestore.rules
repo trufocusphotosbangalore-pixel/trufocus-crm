@@ -1,0 +1,64 @@
+rules_version = '2';
+
+// Trufocus CRM — Firestore security rules.
+//
+// Publish in Firebase console → Firestore Database → Rules (paste this file),
+// or with the Firebase CLI. Firebase keeps previous versions for rollback.
+//
+// Before publishing, the following must be live (see docs/FIRESTORE_LOCKDOWN.md):
+//   1. App build that syncs only after Firebase sign-in.
+//   2. Netlify functions configured with a service account
+//      (FIREBASE_SA_CLIENT_EMAIL / FIREBASE_SA_PRIVATE_KEY). Service accounts
+//      bypass these rules, so server functions keep working.
+//
+// Access model (today only the owner uses the CRM):
+//   - Studio staff listed in isStudioStaff() can read and write everything.
+//   - The public enquiry form can only CREATE a new web enquiry document;
+//     it can never read, change or delete anything.
+//   - Everyone else gets nothing.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Firebase Authentication accounts allowed into the CRM.
+    // Add a team member's sign-in email here when they get CRM access.
+    function isStudioStaff() {
+      return request.auth != null
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() in [
+          'owner@trufocusphotos.com'
+        ];
+    }
+
+    match /{document=**} {
+      allow read, write: if isStudioStaff();
+    }
+
+    // Public enquiry form (/enquiry/...): create-only, one document per enquiry,
+    // shaped exactly like the app writes it (see services/landingPageStore.ts).
+    match /enquiries/{enquiryId} {
+      allow create: if enquiryId.matches('enq-pub-[0-9]{10,16}-[a-z0-9]{1,12}')
+        && request.resource.data.keys().hasOnly(['id', 'data', 'updated_at'])
+        && request.resource.data.id == enquiryId
+        && request.resource.data.updated_at is string
+        && isValidPublicEnquiry(request.resource.data.data, enquiryId);
+    }
+
+    function isValidPublicEnquiry(e, enquiryId) {
+      return e is map
+        && e.keys().size() <= 40
+        && e.id == enquiryId
+        && e.created_by == 'public_landing_page'
+        && e.status == 'new'
+        && e.deleted_at == null
+        && e.assigned_to == null
+        && e.customer_name is string && e.customer_name.size() > 0 && e.customer_name.size() <= 120
+        && e.mobile is string && e.mobile.size() > 0 && e.mobile.size() <= 30
+        && e.enquiry_number is string && e.enquiry_number.size() <= 40
+        && (!('notes' in e) || e.notes == null || (e.notes is string && e.notes.size() <= 4000))
+        && (!('email' in e) || e.email == null || (e.email is string && e.email.size() <= 200))
+        && (!('venue' in e) || e.venue == null || (e.venue is string && e.venue.size() <= 300))
+        && (!('location' in e) || e.location == null || (e.location is string && e.location.size() <= 200));
+    }
+  }
+}

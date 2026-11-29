@@ -1,4 +1,4 @@
-import { db } from '@/services/firebase/client'
+import { db, auth } from '@/services/firebase/client'
 import {
   collection,
   doc,
@@ -6,6 +6,7 @@ import {
   setDoc,
   onSnapshot
 } from 'firebase/firestore'
+import { onAuthStateChanged } from 'firebase/auth'
 import { fetchAllEmployeesFromCloud } from './employeeService'
 import { filterOutLegacyDemoItems } from '@/utils/legacyDemoPurge'
 
@@ -150,11 +151,10 @@ export async function pullTableFromCloud(table: string): Promise<any[] | null> {
 const activeRealtimeCallbacks = new Set<() => void>()
 let unsubscribers: Array<() => void> = []
 
-/** Initialize Firestore Realtime Listener for multi-device sync */
-export function initRealtimeCloudListener(onSyncCallback: () => void): () => void {
-  activeRealtimeCallbacks.add(onSyncCallback)
-
-  if (unsubscribers.length === 0) {
+/** Open the Firestore realtime listeners (only while signed in to Firebase). */
+function startRealtimeListeners(): void {
+  if (unsubscribers.length > 0) return
+  {
     const collectionsToListen = ['work_orders', 'enquiries', 'business_profile', 'finance_payments', 'equipment']
     collectionsToListen.forEach((colName) => {
       try {
@@ -288,13 +288,110 @@ export function initRealtimeCloudListener(onSyncCallback: () => void): () => voi
       }
     })
   }
+}
+
+function stopRealtimeListeners(): void {
+  unsubscribers.forEach((u) => {
+    try { u() } catch {}
+  })
+  unsubscribers = []
+}
+
+let realtimeAuthWatcherStarted = false
+
+/**
+ * Listeners need a Firebase login once the database is locked down, and the
+ * login is restored asynchronously after page load. Start them on sign-in,
+ * stop them on sign-out, instead of opening them immediately on every page
+ * (including the login page and public pages, where they would be refused).
+ */
+function ensureRealtimeAuthWatcher(): void {
+  if (realtimeAuthWatcherStarted) return
+  realtimeAuthWatcherStarted = true
+  onAuthStateChanged(auth, (user) => {
+    if (user) {
+      if (activeRealtimeCallbacks.size > 0) startRealtimeListeners()
+    } else {
+      stopRealtimeListeners()
+    }
+  })
+}
+
+/** Initialize Firestore Realtime Listener for multi-device sync */
+export function initRealtimeCloudListener(onSyncCallback: () => void): () => void {
+  activeRealtimeCallbacks.add(onSyncCallback)
+  ensureRealtimeAuthWatcher()
+  if (auth.currentUser) startRealtimeListeners()
 
   return () => {
     activeRealtimeCallbacks.delete(onSyncCallback)
     if (activeRealtimeCallbacks.size === 0) {
-      unsubscribers.forEach((u) => u())
-      unsubscribers = []
+      stopRealtimeListeners()
     }
+  }
+}
+
+let lastSyncedUid: string | null = null
+
+/**
+ * Run the startup cloud sync whenever a Firebase login becomes available
+ * (including one restored on page load), never for signed-out visitors.
+ * Returns an unsubscribe function.
+ */
+export function startCloudSyncWhenSignedIn(): () => void {
+  return onAuthStateChanged(auth, (user) => {
+    if (!user) {
+      lastSyncedUid = null
+      return
+    }
+    if (lastSyncedUid === user.uid) return
+    lastSyncedUid = user.uid
+    initCloudDatabaseSync()
+  })
+}
+
+/**
+ * True only when a cloud read SUCCEEDED and the collection is genuinely empty.
+ * pullTableFromCloud returns null when the read failed (offline, quota,
+ * permission denied); that must never be treated as "empty", or this device
+ * would overwrite the cloud with its own (possibly stale) copy.
+ */
+function isConfirmedEmpty(rows: any[] | null): boolean {
+  return Array.isArray(rows) && rows.length === 0
+}
+
+/**
+ * Merge cloud and local lists record-by-record (newest updated_at wins).
+ * Records that exist only on this device are KEPT (and reported so they can
+ * be uploaded) instead of being discarded by a wholesale cloud overwrite.
+ */
+function mergeRecordsById(cloudItems: any[], localItems: any[]): { merged: any[]; localOnlyOrNewer: number } {
+  const keyOf = (r: any) => r?.id || r?.work_order_number || r?.enquiry_number || r?.receipt_number
+  const timeOf = (r: any) => new Date(r?.updated_at || r?.created_at || 0).getTime()
+  const map = new Map<string, any>()
+  for (const c of cloudItems) {
+    const k = keyOf(c)
+    if (k) map.set(k, c)
+  }
+  let localOnlyOrNewer = 0
+  for (const l of Array.isArray(localItems) ? localItems : []) {
+    const k = keyOf(l)
+    if (!k) continue
+    const c = map.get(k)
+    if (!c || timeOf(l) > timeOf(c)) {
+      map.set(k, l)
+      localOnlyOrNewer++
+    }
+  }
+  return { merged: Array.from(map.values()), localOnlyOrNewer }
+}
+
+function readLocalList(key: string): any[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(key) || '[]')
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
   }
 }
 
@@ -310,7 +407,7 @@ export async function initCloudDatabaseSync(): Promise<void> {
         localStorage.setItem('trufocus_crm_business_profile_v1', JSON.stringify(latestProfile))
         broadcastCloudSync('business_profile', latestProfile)
       }
-    } else if (localProfileStr) {
+    } else if (isConfirmedEmpty(profileRows) && localProfileStr) {
       try {
         const localProfile = JSON.parse(localProfileStr)
         await pushEntityToCloud('business_profile', 'main', localProfile)
@@ -371,8 +468,8 @@ export async function initCloudDatabaseSync(): Promise<void> {
       if (hasLocalChanges || cloudWOs.length !== extractedCloud.length) {
         await pushEntityToCloud('work_orders', 'main', mergedList)
       }
-    } else if (Array.isArray(localWOs) && localWOs.length > 0) {
-      // Cloud is empty, seed cloud with existing local work orders
+    } else if (isConfirmedEmpty(rawWoRows) && Array.isArray(localWOs) && localWOs.length > 0) {
+      // Cloud is confirmed empty (not a failed read): seed it with local work orders
       await pushEntityToCloud('work_orders', 'main', localWOs)
     }
 
@@ -407,7 +504,7 @@ export async function initCloudDatabaseSync(): Promise<void> {
           pushEntityToCloud('enquiries', 'main', mergedList)
         }
       }
-    } else if (Array.isArray(localEnqs) && localEnqs.length > 0) {
+    } else if (isConfirmedEmpty(rawEnqRows) && Array.isArray(localEnqs) && localEnqs.length > 0) {
       await pushEntityToCloud('enquiries', 'main', localEnqs)
     }
 
@@ -419,73 +516,36 @@ export async function initCloudDatabaseSync(): Promise<void> {
       console.warn('[Cloud Sync] Failed to hydrate team members:', e)
     }
 
-    // 5. Sync Finance Payments
-    const payRows = await pullTableFromCloud('finance_payments')
-    const localPayStr = localStorage.getItem('trufocus_crm_payments_v1')
-    if (payRows && payRows.length > 0) {
-      let payData = payRows[0]
-      if (payData && typeof payData === 'object' && !Array.isArray(payData) && Array.isArray(payData.data)) {
-        payData = payData.data
-      }
-      if (Array.isArray(payData)) {
-        const cleanedPay = filterOutLegacyDemoItems(payData)
-        localStorage.setItem('trufocus_crm_payments_v1', JSON.stringify(cleanedPay))
-        broadcastCloudSync('finance', cleanedPay)
-        if (cleanedPay.length !== payData.length) {
-          await pushEntityToCloud('finance_payments', 'main', cleanedPay)
-        }
-      }
-    } else if (localPayStr) {
-      try {
-        const localPay = filterOutLegacyDemoItems(JSON.parse(localPayStr))
-        if (localPay && localPay.length > 0) await pushEntityToCloud('finance_payments', 'main', localPay)
-      } catch {}
-    }
+    // 5–7. Payments, post-production deliverables and customer portals.
+    // These used to REPLACE the local copy with the cloud list, silently
+    // discarding records that only existed on this device (e.g. a payment
+    // whose save had failed). They are now merged record-by-record, and
+    // local-only/newer records are uploaded.
+    const listCollections: Array<{ table: string; localKeys: string[]; entity: string; dropDemo: boolean }> = [
+      { table: 'finance_payments', localKeys: ['trufocus_crm_payments_v1'], entity: 'finance', dropDemo: true },
+      { table: 'post_production', localKeys: ['trufocus_crm_post_production_v1'], entity: 'post_production', dropDemo: true },
+      { table: 'customer_portals', localKeys: ['trufocus_crm_customer_portals_v1', 'trufocus_crm_portals_v1'], entity: 'customer_portals', dropDemo: false },
+    ]
+    for (const spec of listCollections) {
+      const rows = await pullTableFromCloud(spec.table)
+      if (rows === null) continue // read failed: leave both copies untouched
+      // Use only the main list document. Per-record copies are never removed
+      // when a record is deleted, so reading them would resurrect deletions.
+      const mainList = rows.find((r: any) => Array.isArray(r))
+      if (!mainList && rows.length > 0) continue // unexpected shape: don't touch anything
+      const extracted: any[] = Array.isArray(mainList)
+        ? (mainList.length > 0 && Array.isArray(mainList[0]) ? mainList.flat() : mainList).filter((r: any) => r && typeof r === 'object')
+        : []
+      const cloudItems = spec.dropDemo ? filterOutLegacyDemoItems(extracted) : extracted
+      const localItems = spec.localKeys.map(readLocalList).find((l) => l.length > 0) || []
+      const localClean = spec.dropDemo ? filterOutLegacyDemoItems(localItems) : localItems
+      const { merged, localOnlyOrNewer } = mergeRecordsById(cloudItems, localClean)
 
-    // 6. Sync Post Production Deliverables
-    const postProdRows = await pullTableFromCloud('post_production')
-    const localPostProdStr = localStorage.getItem('trufocus_crm_post_production_v1')
-    if (postProdRows && postProdRows.length > 0) {
-      let postProdData = postProdRows[0]
-      if (postProdData && typeof postProdData === 'object' && !Array.isArray(postProdData) && Array.isArray(postProdData.data)) {
-        postProdData = postProdData.data
+      spec.localKeys.forEach((k) => localStorage.setItem(k, JSON.stringify(merged)))
+      broadcastCloudSync(spec.entity, merged)
+      if (merged.length > 0 && (localOnlyOrNewer > 0 || cloudItems.length !== extracted.length)) {
+        await pushEntityToCloud(spec.table, 'main', merged)
       }
-      if (Array.isArray(postProdData)) {
-        if (postProdData.length > 0 && Array.isArray(postProdData[0])) {
-          postProdData = postProdData.flat()
-        }
-        const cleanedPostProd = filterOutLegacyDemoItems(postProdData)
-        localStorage.setItem('trufocus_crm_post_production_v1', JSON.stringify(cleanedPostProd))
-        broadcastCloudSync('post_production', cleanedPostProd)
-        if (cleanedPostProd.length !== postProdData.length) {
-          await pushEntityToCloud('post_production', 'main', cleanedPostProd)
-        }
-      }
-    } else if (localPostProdStr) {
-      try {
-        const localPostProd = filterOutLegacyDemoItems(JSON.parse(localPostProdStr))
-        if (localPostProd && localPostProd.length > 0) await pushEntityToCloud('post_production', 'main', localPostProd)
-      } catch {}
-    }
-
-    // 7. Sync Customer Portals
-    const portalRows = await pullTableFromCloud('customer_portals')
-    const localPortalStr = localStorage.getItem('trufocus_crm_customer_portals_v1') || localStorage.getItem('trufocus_crm_portals_v1')
-    if (portalRows && portalRows.length > 0) {
-      let portalData = portalRows[0]
-      if (portalData && typeof portalData === 'object' && !Array.isArray(portalData) && Array.isArray(portalData.data)) {
-        portalData = portalData.data
-      }
-      if (Array.isArray(portalData)) {
-        localStorage.setItem('trufocus_crm_customer_portals_v1', JSON.stringify(portalData))
-        localStorage.setItem('trufocus_crm_portals_v1', JSON.stringify(portalData))
-        broadcastCloudSync('customer_portals', portalData)
-      }
-    } else if (localPortalStr) {
-      try {
-        const localPortals = JSON.parse(localPortalStr)
-        if (localPortals && localPortals.length > 0) await pushEntityToCloud('customer_portals', 'main', localPortals)
-      } catch {}
     }
 
     console.log('✅ Firebase Cloud Database Hydration completed successfully!')

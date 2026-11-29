@@ -137,12 +137,118 @@ async function deleteFromBlobsOrLocal(collectionName, docId) {
   return true;
 }
 
-function httpsJsonRequest(urlStr, method = 'GET', bodyObj = null, extraHeaders = {}) {
+// ─── Server credential (Firebase service account) ───────────────────────────
+// Once Firestore security rules are enabled, unauthenticated REST calls are
+// refused. Functions then authenticate as a service account, which security
+// rules do not restrict. Configure in Netlify → Site configuration →
+// Environment variables (Functions scope), either:
+//   FIREBASE_SA_CLIENT_EMAIL + FIREBASE_SA_PRIVATE_KEY   (recommended, smaller)
+//   or FIREBASE_SERVICE_ACCOUNT_JSON (the whole downloaded key file)
+// Without them, requests are sent unauthenticated exactly as before.
+const crypto = require('crypto');
+
+let cachedAccessToken = null; // { token, expiresAt (epoch seconds) }
+
+function loadServiceAccount() {
+  let clientEmail = process.env.FIREBASE_SA_CLIENT_EMAIL || '';
+  let privateKey = process.env.FIREBASE_SA_PRIVATE_KEY || '';
+  if ((!clientEmail || !privateKey) && process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+    try {
+      const sa = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
+      clientEmail = sa.client_email || '';
+      privateKey = sa.private_key || '';
+    } catch {
+      console.warn('[firestore] FIREBASE_SERVICE_ACCOUNT_JSON is not valid JSON; ignoring it.');
+    }
+  }
+  if (!clientEmail || !privateKey) return null;
+  // Env var UIs often store the key's newlines as the two characters "\n".
+  return { clientEmail, privateKey: privateKey.replace(/\\n/g, '\n') };
+}
+
+function base64Url(input) {
+  return Buffer.from(input).toString('base64').replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
+}
+
+function postForm(urlStr, formBody) {
   return new Promise((resolve, reject) => {
     const parsed = new URL(urlStr);
+    const req = https.request(
+      {
+        hostname: parsed.hostname,
+        path: parsed.pathname,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Content-Length': Buffer.byteLength(formBody),
+        },
+      },
+      (res) => {
+        let raw = '';
+        res.on('data', (c) => (raw += c));
+        res.on('end', () => {
+          let json = null;
+          try {
+            json = JSON.parse(raw);
+          } catch {}
+          resolve({ statusCode: res.statusCode, json });
+        });
+      }
+    );
+    req.on('error', reject);
+    req.write(formBody);
+    req.end();
+  });
+}
+
+/** OAuth access token for the Firestore API, or null if no service account is configured. */
+async function getServiceAccountAccessToken() {
+  const sa = loadServiceAccount();
+  if (!sa) return null;
+  const now = Math.floor(Date.now() / 1000);
+  if (cachedAccessToken && cachedAccessToken.expiresAt - 120 > now) return cachedAccessToken.token;
+
+  const header = base64Url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const claims = base64Url(
+    JSON.stringify({
+      iss: sa.clientEmail,
+      scope: 'https://www.googleapis.com/auth/datastore',
+      aud: 'https://oauth2.googleapis.com/token',
+      iat: now,
+      exp: now + 3600,
+    })
+  );
+  const signature = crypto.createSign('RSA-SHA256').update(`${header}.${claims}`).sign(sa.privateKey);
+  const assertion = `${header}.${claims}.${base64Url(signature)}`;
+
+  const res = await postForm(
+    'https://oauth2.googleapis.com/token',
+    `grant_type=${encodeURIComponent('urn:ietf:params:oauth:grant-type:jwt-bearer')}&assertion=${encodeURIComponent(assertion)}`
+  );
+  if (res.statusCode !== 200 || !res.json?.access_token) {
+    console.warn('[firestore] Service account token request failed:', res.statusCode, res.json?.error || '');
+    return null;
+  }
+  cachedAccessToken = { token: res.json.access_token, expiresAt: now + (Number(res.json.expires_in) || 3600) };
+  return cachedAccessToken.token;
+}
+
+async function httpsJsonRequest(urlStr, method = 'GET', bodyObj = null, extraHeaders = {}) {
+  const target = new URL(urlStr);
+  const authHeaders = {};
+  // Only the Firestore database API gets the service-account token; other
+  // Google APIs called through this helper (e.g. Identity Toolkit sign-up)
+  // must keep using their own API-key based calls.
+  if (target.hostname === 'firestore.googleapis.com' && !extraHeaders.Authorization) {
+    const token = await getServiceAccountAccessToken();
+    if (token) authHeaders.Authorization = `Bearer ${token}`;
+  }
+  return new Promise((resolve, reject) => {
+    const parsed = target;
     const payloadStr = bodyObj ? JSON.stringify(bodyObj) : null;
     const headers = {
       Accept: 'application/json',
+      ...authHeaders,
       ...extraHeaders,
     };
     if (payloadStr) {

@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useEffect } from 'react'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { Toaster } from 'react-hot-toast'
-import { initCloudDatabaseSync } from '@/services/cloudSyncService'
+import { startCloudSyncWhenSignedIn } from '@/services/cloudSyncService'
 
 // Guards
 import { ProtectedRoute, PublicRoute } from '@/components/common/RouteGuard'
@@ -67,7 +67,9 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
 
 export default function App() {
   useEffect(() => {
-    initCloudDatabaseSync()
+    // Sync only once a Firebase login exists (restored or fresh), so signed-out
+    // pages never read or overwrite studio data.
+    return startCloudSyncWhenSignedIn()
   }, [])
 
   return (
