@@ -345,3 +345,15 @@ export const WorkOrderStatusService = {
   getWorkOrderComputedStatus,
   getComputedStatusBadgeProps,
 }
+
+/**
+ * Progress to display for a work order. A work order whose computed status is
+ * completed/delivered is shown as 100% even if its deliverable-based progress
+ * was never updated (e.g. status set manually), so the table never shows
+ * "Completed" next to "0%".
+ */
+export function getWorkOrderDisplayProgress(wo: WorkOrder): number {
+  const status = getWorkOrderComputedStatus(wo)
+  if (status === 'completed' || status === 'delivered') return 100
+  return Math.max(0, Math.min(100, Number(wo.progress_percent) || 0))
+}

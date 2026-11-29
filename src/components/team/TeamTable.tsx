@@ -207,9 +207,9 @@ export function TeamTable({
                 {/* Pay Rate */}
                 <td className="px-3.5 py-3 font-mono font-bold text-gray-900 whitespace-nowrap">
                   {m.team_type === 'freelancer' ? (
-                    <span>₹{(m.daily_rate || 0).toLocaleString()}<span className="text-[10px] font-normal text-gray-400">/day</span></span>
+                    <span>₹{(m.daily_rate || 0).toLocaleString('en-IN')}<span className="text-[10px] font-normal text-gray-400">/day</span></span>
                   ) : (
-                    <span>₹{(m.monthly_salary || 0).toLocaleString()}<span className="text-[10px] font-normal text-gray-400">/mo</span></span>
+                    <span>₹{(m.monthly_salary || 0).toLocaleString('en-IN')}<span className="text-[10px] font-normal text-gray-400">/mo</span></span>
                   )}
                 </td>
 

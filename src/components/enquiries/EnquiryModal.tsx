@@ -416,7 +416,7 @@ export function EnquiryModal({
               {isReadOnly ? (
                 <>
                   <ViewField label="Location" value={form.location} />
-                  <ViewField label="Budget" value={form.budget ? `₹${Number(form.budget).toLocaleString()}` : undefined} />
+                  <ViewField label="Budget" value={form.budget ? `₹${Number(form.budget).toLocaleString('en-IN')}` : undefined} />
                 </>
               ) : (
                 <>

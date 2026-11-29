@@ -415,7 +415,7 @@ export function DirectSalesPOSModal({
                           ₹{(
                             Math.max(0, item.quantity * item.unit_price - item.discount_amount) +
                             (isGstIncluded ? 0 : Math.round(Math.max(0, item.quantity * item.unit_price - item.discount_amount) * (item.gst_percent / 100)))
-                          ).toLocaleString()}
+                          ).toLocaleString('en-IN')}
                         </td>
 
                         <td className="px-3 py-2 text-center">
@@ -545,28 +545,28 @@ export function DirectSalesPOSModal({
             <div className="bg-purple-50/60 rounded-2xl p-4 border border-purple-100 space-y-2 font-mono">
               <div className="flex justify-between text-xs text-gray-600">
                 <span>Subtotal (Net Items):</span>
-                <span className="font-bold">₹{totals.subtotal.toLocaleString()}</span>
+                <span className="font-bold">₹{totals.subtotal.toLocaleString('en-IN')}</span>
               </div>
               <div className="flex justify-between text-xs text-gray-600">
                 <span>Total Item Discounts:</span>
-                <span className="font-bold text-red-600">-₹{totals.discount.toLocaleString()}</span>
+                <span className="font-bold text-red-600">-₹{totals.discount.toLocaleString('en-IN')}</span>
               </div>
               <div className="flex justify-between text-xs text-gray-600">
                 <span>Total GST Tax ({isGstIncluded ? 'Inclusive' : 'Exclusive'}):</span>
-                <span className="font-bold text-purple-700">₹{totals.gstTotal.toLocaleString()}</span>
+                <span className="font-bold text-purple-700">₹{totals.gstTotal.toLocaleString('en-IN')}</span>
               </div>
               <div className="border-t border-purple-200 pt-2 flex justify-between text-base font-extrabold text-[#111827]">
                 <span>Grand Total:</span>
-                <span className="text-[#5B3FD9]">₹{totals.grandTotal.toLocaleString()}</span>
+                <span className="text-[#5B3FD9]">₹{totals.grandTotal.toLocaleString('en-IN')}</span>
               </div>
               <div className="flex justify-between text-xs font-bold text-emerald-700 pt-1">
                 <span>Amount Paid Today:</span>
-                <span>₹{(isSplitPayment ? (splitCash + splitUpi + splitCard + splitBank) : amountPaid).toLocaleString()}</span>
+                <span>₹{(isSplitPayment ? (splitCash + splitUpi + splitCard + splitBank) : amountPaid).toLocaleString('en-IN')}</span>
               </div>
               <div className="flex justify-between text-xs font-bold text-red-600">
                 <span>Balance Due:</span>
                 <span>
-                  ₹{Math.max(0, totals.grandTotal - (isSplitPayment ? (splitCash + splitUpi + splitCard + splitBank) : amountPaid)).toLocaleString()}
+                  ₹{Math.max(0, totals.grandTotal - (isSplitPayment ? (splitCash + splitUpi + splitCard + splitBank) : amountPaid)).toLocaleString('en-IN')}
                 </span>
               </div>
             </div>

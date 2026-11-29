@@ -60,11 +60,11 @@ export function generateDirectSalesReport(type: DirectSalesReportType, filter?: 
         inv.customer_name,
         inv.payment_mode.toUpperCase(),
         inv.payment_status.toUpperCase(),
-        `₹${inv.subtotal_amount.toLocaleString()}`,
-        `₹${inv.gst_amount.toLocaleString()}`,
-        `₹${inv.total_amount.toLocaleString()}`,
-        `₹${inv.amount_paid.toLocaleString()}`,
-        `₹${inv.balance_due.toLocaleString()}`,
+        `₹${inv.subtotal_amount.toLocaleString('en-IN')}`,
+        `₹${inv.gst_amount.toLocaleString('en-IN')}`,
+        `₹${inv.total_amount.toLocaleString('en-IN')}`,
+        `₹${inv.amount_paid.toLocaleString('en-IN')}`,
+        `₹${inv.balance_due.toLocaleString('en-IN')}`,
       ])
 
       const totalRevenue = invoices.reduce((sum, i) => sum + i.amount_paid, 0)
@@ -79,10 +79,10 @@ export function generateDirectSalesReport(type: DirectSalesReportType, filter?: 
         rows,
         summary: {
           'Total Invoices': invoices.length,
-          'Total Gross Billed': `₹${totalBilled.toLocaleString()}`,
-          'Total Revenue Collected': `₹${totalRevenue.toLocaleString()}`,
-          'Total GST Collected': `₹${totalGst.toLocaleString()}`,
-          'Total Balance Due': `₹${totalOutstanding.toLocaleString()}`,
+          'Total Gross Billed': `₹${totalBilled.toLocaleString('en-IN')}`,
+          'Total Revenue Collected': `₹${totalRevenue.toLocaleString('en-IN')}`,
+          'Total GST Collected': `₹${totalGst.toLocaleString('en-IN')}`,
+          'Total Balance Due': `₹${totalOutstanding.toLocaleString('en-IN')}`,
         },
       }
     }
@@ -93,9 +93,9 @@ export function generateDirectSalesReport(type: DirectSalesReportType, filter?: 
         inv.mobile || '—',
         inv.invoice_number,
         formatDate(inv.created_at),
-        `₹${inv.total_amount.toLocaleString()}`,
-        `₹${inv.amount_paid.toLocaleString()}`,
-        `₹${inv.balance_due.toLocaleString()}`,
+        `₹${inv.total_amount.toLocaleString('en-IN')}`,
+        `₹${inv.amount_paid.toLocaleString('en-IN')}`,
+        `₹${inv.balance_due.toLocaleString('en-IN')}`,
         inv.payment_status.toUpperCase(),
       ])
 
@@ -109,8 +109,8 @@ export function generateDirectSalesReport(type: DirectSalesReportType, filter?: 
         rows,
         summary: {
           'Customers Billed': invoices.length,
-          'Total Received': `₹${totalPaid.toLocaleString()}`,
-          'Total Outstanding': `₹${totalDue.toLocaleString()}`,
+          'Total Received': `₹${totalPaid.toLocaleString('en-IN')}`,
+          'Total Outstanding': `₹${totalDue.toLocaleString('en-IN')}`,
         },
       }
     }
@@ -122,7 +122,7 @@ export function generateDirectSalesReport(type: DirectSalesReportType, filter?: 
         inv.customer_name,
         inv.order_type === 'podcast' ? 'Podcast Direct Sale' : 'Studio Expose Direct Sale',
         inv.payment_mode.toUpperCase(),
-        `₹${inv.amount_paid.toLocaleString()}`,
+        `₹${inv.amount_paid.toLocaleString('en-IN')}`,
       ])
 
       const totalReceived = invoices.reduce((sum, i) => sum + i.amount_paid, 0)
@@ -134,7 +134,7 @@ export function generateDirectSalesReport(type: DirectSalesReportType, filter?: 
         rows,
         summary: {
           'Total Sales Receipts': invoices.length,
-          'Total Cash/Bank Inflow': `₹${totalReceived.toLocaleString()}`,
+          'Total Cash/Bank Inflow': `₹${totalReceived.toLocaleString('en-IN')}`,
         },
       }
     }
@@ -146,9 +146,9 @@ export function generateDirectSalesReport(type: DirectSalesReportType, filter?: 
         inv.customer_name,
         inv.gst_number || 'B2C Retail',
         inv.is_gst_included ? 'Included (Inclusive)' : 'Added (Exclusive)',
-        `₹${inv.subtotal_amount.toLocaleString()}`,
-        `₹${inv.gst_amount.toLocaleString()}`,
-        `₹${inv.total_amount.toLocaleString()}`,
+        `₹${inv.subtotal_amount.toLocaleString('en-IN')}`,
+        `₹${inv.gst_amount.toLocaleString('en-IN')}`,
+        `₹${inv.total_amount.toLocaleString('en-IN')}`,
       ])
 
       const totalTaxable = invoices.reduce((sum, i) => sum + i.subtotal_amount, 0)
@@ -162,9 +162,9 @@ export function generateDirectSalesReport(type: DirectSalesReportType, filter?: 
         rows,
         summary: {
           'Taxable Invoices': invoices.length,
-          'Total Taxable Turnover': `₹${totalTaxable.toLocaleString()}`,
-          'Total Output GST': `₹${totalGst.toLocaleString()}`,
-          'Total Invoice Value': `₹${totalBilled.toLocaleString()}`,
+          'Total Taxable Turnover': `₹${totalTaxable.toLocaleString('en-IN')}`,
+          'Total Output GST': `₹${totalGst.toLocaleString('en-IN')}`,
+          'Total Invoice Value': `₹${totalBilled.toLocaleString('en-IN')}`,
         },
       }
     }
@@ -182,7 +182,7 @@ export function generateDirectSalesReport(type: DirectSalesReportType, filter?: 
 
       const rows = Array.from(map.values())
         .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
-        .map((r) => [formatDate(r.date), r.count, `₹${r.total.toLocaleString()}`, `₹${r.paid.toLocaleString()}`])
+        .map((r) => [formatDate(r.date), r.count, `₹${r.total.toLocaleString('en-IN')}`, `₹${r.paid.toLocaleString('en-IN')}`])
 
       const totalCollections = invoices.reduce((sum, i) => sum + i.amount_paid, 0)
 
@@ -193,7 +193,7 @@ export function generateDirectSalesReport(type: DirectSalesReportType, filter?: 
         rows,
         summary: {
           'Days Active': map.size,
-          'Total Daily Collections': `₹${totalCollections.toLocaleString()}`,
+          'Total Daily Collections': `₹${totalCollections.toLocaleString('en-IN')}`,
         },
       }
     }
@@ -214,8 +214,8 @@ export function generateDirectSalesReport(type: DirectSalesReportType, filter?: 
       const rows = Array.from(map.values()).map((r) => [
         r.month,
         r.count,
-        `₹${r.total.toLocaleString()}`,
-        `₹${r.paid.toLocaleString()}`,
+        `₹${r.total.toLocaleString('en-IN')}`,
+        `₹${r.paid.toLocaleString('en-IN')}`,
       ])
 
       const totalRevenue = invoices.reduce((sum, i) => sum + i.amount_paid, 0)
@@ -227,7 +227,7 @@ export function generateDirectSalesReport(type: DirectSalesReportType, filter?: 
         rows,
         summary: {
           'Months Tracked': map.size,
-          'Total Revenue': `₹${totalRevenue.toLocaleString()}`,
+          'Total Revenue': `₹${totalRevenue.toLocaleString('en-IN')}`,
         },
       }
     }
@@ -240,8 +240,8 @@ export function generateDirectSalesReport(type: DirectSalesReportType, filter?: 
       const podcastRevenue = podcastInvoices.reduce((sum, i) => sum + i.amount_paid, 0)
 
       const rows = [
-        ['Studio Expose (Walk-in & Rental)', exposeInvoices.length, `₹${exposeRevenue.toLocaleString()}`],
-        ['Podcast Studio (Recording & Edits)', podcastInvoices.length, `₹${podcastRevenue.toLocaleString()}`],
+        ['Studio Expose (Walk-in & Rental)', exposeInvoices.length, `₹${exposeRevenue.toLocaleString('en-IN')}`],
+        ['Podcast Studio (Recording & Edits)', podcastInvoices.length, `₹${podcastRevenue.toLocaleString('en-IN')}`],
       ]
 
       return {
@@ -250,9 +250,9 @@ export function generateDirectSalesReport(type: DirectSalesReportType, filter?: 
         headers: ['Order Type / Business Vertical', 'Invoices Count', 'Revenue Collected'],
         rows,
         summary: {
-          'Studio Expose Revenue': `₹${exposeRevenue.toLocaleString()}`,
-          'Podcast Revenue': `₹${podcastRevenue.toLocaleString()}`,
-          'Combined Revenue': `₹${(exposeRevenue + podcastRevenue).toLocaleString()}`,
+          'Studio Expose Revenue': `₹${exposeRevenue.toLocaleString('en-IN')}`,
+          'Podcast Revenue': `₹${podcastRevenue.toLocaleString('en-IN')}`,
+          'Combined Revenue': `₹${(exposeRevenue + podcastRevenue).toLocaleString('en-IN')}`,
         },
       }
     }
@@ -264,9 +264,9 @@ export function generateDirectSalesReport(type: DirectSalesReportType, filter?: 
         formatDate(inv.created_at),
         inv.customer_name,
         inv.mobile || '—',
-        `₹${inv.total_amount.toLocaleString()}`,
-        `₹${inv.amount_paid.toLocaleString()}`,
-        `₹${inv.balance_due.toLocaleString()}`,
+        `₹${inv.total_amount.toLocaleString('en-IN')}`,
+        `₹${inv.amount_paid.toLocaleString('en-IN')}`,
+        `₹${inv.balance_due.toLocaleString('en-IN')}`,
       ])
 
       const totalBalance = outstanding.reduce((sum, i) => sum + i.balance_due, 0)
@@ -278,7 +278,7 @@ export function generateDirectSalesReport(type: DirectSalesReportType, filter?: 
         rows,
         summary: {
           'Invoices Pending Payment': outstanding.length,
-          'Total Outstanding Due': `₹${totalBalance.toLocaleString()}`,
+          'Total Outstanding Due': `₹${totalBalance.toLocaleString('en-IN')}`,
         },
       }
     }
@@ -291,9 +291,9 @@ export function generateDirectSalesReport(type: DirectSalesReportType, filter?: 
       const margin = totalRevenue > 0 ? Math.round((netProfit / totalRevenue) * 100) : 0
 
       const rows = [
-        ['Total Direct Sales Collected Revenue', `₹${totalRevenue.toLocaleString()}`],
-        ['Estimated Direct Materials & Power Cost (25%)', `₹${estimatedCost.toLocaleString()}`],
-        ['Net Studio Direct Sales Profit', `₹${netProfit.toLocaleString()}`],
+        ['Total Direct Sales Collected Revenue', `₹${totalRevenue.toLocaleString('en-IN')}`],
+        ['Estimated Direct Materials & Power Cost (25%)', `₹${estimatedCost.toLocaleString('en-IN')}`],
+        ['Net Studio Direct Sales Profit', `₹${netProfit.toLocaleString('en-IN')}`],
         ['Direct Sales Profit Margin (%)', `${margin}%`],
       ]
 
@@ -303,8 +303,8 @@ export function generateDirectSalesReport(type: DirectSalesReportType, filter?: 
         headers: ['Financial Metric', 'Amount (INR)'],
         rows,
         summary: {
-          'Total Revenue': `₹${totalRevenue.toLocaleString()}`,
-          'Net Profit': `₹${netProfit.toLocaleString()}`,
+          'Total Revenue': `₹${totalRevenue.toLocaleString('en-IN')}`,
+          'Net Profit': `₹${netProfit.toLocaleString('en-IN')}`,
           'Profit Margin': `${margin}%`,
         },
       }
@@ -325,7 +325,7 @@ export function generateDirectSalesReport(type: DirectSalesReportType, filter?: 
 
       const rows = Array.from(itemMap.values())
         .sort((a, b) => b.revenue - a.revenue)
-        .map((i) => [i.category, i.name, i.qty, `₹${i.revenue.toLocaleString()}`])
+        .map((i) => [i.category, i.name, i.qty, `₹${i.revenue.toLocaleString('en-IN')}`])
 
       const totalItemRevenue = Array.from(itemMap.values()).reduce((sum, i) => sum + i.revenue, 0)
 
@@ -336,7 +336,7 @@ export function generateDirectSalesReport(type: DirectSalesReportType, filter?: 
         rows,
         summary: {
           'Unique Catalog Items Sold': itemMap.size,
-          'Total Item Sales Revenue': `₹${totalItemRevenue.toLocaleString()}`,
+          'Total Item Sales Revenue': `₹${totalItemRevenue.toLocaleString('en-IN')}`,
         },
       }
     }

@@ -51,7 +51,7 @@ export function RecordPaymentModal({
       remarks,
     })
 
-    toast.success(`Recorded ₹${amount.toLocaleString()} payment! Receipt ${payment.receipt_number} generated.`)
+    toast.success(`Recorded ₹${amount.toLocaleString('en-IN')} payment! Receipt ${payment.receipt_number} generated.`)
     onSaved()
     onClose()
   }
@@ -86,7 +86,7 @@ export function RecordPaymentModal({
           <div className="bg-purple-50 border border-purple-100 rounded-2xl p-3.5 flex items-center justify-between">
             <span className="text-purple-700 font-bold">Current Balance Due</span>
             <span className="font-mono font-extrabold text-base text-[#5B3FD9]">
-              ₹{balanceAmount.toLocaleString()}
+              ₹{balanceAmount.toLocaleString('en-IN')}
             </span>
           </div>
 

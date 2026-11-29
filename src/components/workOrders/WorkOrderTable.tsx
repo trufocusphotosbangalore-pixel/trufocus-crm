@@ -1,7 +1,7 @@
 import { ClipboardList } from 'lucide-react'
 import { cn } from '@/utils/cn'
 import { WOStatusBadge, PaymentStatusBadge, ContractStatusBadge, ProgressBar } from './WorkOrderBadges'
-import { getWorkOrderComputedStatus } from '@/utils/workOrderStatusEngine'
+import { getWorkOrderComputedStatus, getWorkOrderDisplayProgress } from '@/utils/workOrderStatusEngine'
 import { WorkOrderRowActions } from './WorkOrderRowActions'
 import { RowSkeleton } from '@/components/ui/Skeleton'
 import { formatDate } from '@/lib/utils'
@@ -167,14 +167,16 @@ export function WorkOrderTable({
             <div className="text-[10px] text-gray-400 font-mono">{wo.mobile}</div>
           </div>
         )
-      case 'event_type':
+      case 'event_type': {
+        const eventLabel = EVENT_TYPE_LABELS[wo.event_type as keyof typeof EVENT_TYPE_LABELS] ?? wo.event_type
         return (
-          <span className="text-xs font-semibold text-gray-700 whitespace-nowrap">
-            {EVENT_TYPE_LABELS[wo.event_type as keyof typeof EVENT_TYPE_LABELS] ?? wo.event_type}
+          <span className="block text-xs font-semibold text-gray-700 leading-snug break-words" title={eventLabel}>
+            {eventLabel}
           </span>
         )
+      }
       case 'city':
-        return <span className="text-xs text-gray-600 font-medium">{wo.city ?? '—'}</span>
+        return <span className="block text-xs text-gray-600 font-medium truncate" title={wo.city ?? ''}>{wo.city ?? '—'}</span>
       case 'team': {
         const assignedMembers = (wo.events || []).flatMap(e => (e.services || []).flatMap(s => s.assigned_team || []))
         if (assignedMembers.length === 0) return <span className="text-xs text-gray-400 italic">Unassigned</span>
@@ -197,7 +199,7 @@ export function WorkOrderTable({
       case 'status':
         return <WOStatusBadge status={getWorkOrderComputedStatus(wo)} />
       case 'progress_percent':
-        return <ProgressBar value={wo.progress_percent} />
+        return <ProgressBar value={getWorkOrderDisplayProgress(wo)} />
       case 'payment_status':
         return <PaymentStatusBadge status={wo.payment_status} />
       case 'contract_status':
@@ -262,7 +264,7 @@ export function WorkOrderTable({
             <div className="flex items-center justify-between pt-2 border-t border-gray-100">
               <PaymentStatusBadge status={wo.payment_status} />
               <div className="w-28">
-                <ProgressBar value={wo.progress_percent} />
+                <ProgressBar value={getWorkOrderDisplayProgress(wo)} />
               </div>
             </div>
 

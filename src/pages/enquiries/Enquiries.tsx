@@ -247,7 +247,6 @@ export default function Enquiries() {
             filters={filters}
             onFiltersChange={setFilters}
             onReset={resetFilters}
-            onNewEnquiry={openCreate}
             onImport={handleImport}
             allEnquiries={scopedEnquiries}
             totalCount={scopedEnquiries.length}

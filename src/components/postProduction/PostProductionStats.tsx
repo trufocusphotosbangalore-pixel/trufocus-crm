@@ -2,13 +2,14 @@ import {
   Layers, Clock, Scissors, Eye, ShieldCheck, CheckCircle2, Truck, AlertTriangle,
 } from 'lucide-react'
 import type { PostProductionItem } from '@/types/postProduction'
+import { getClosedWorkOrderKeys, isDeliverableOverdue } from '@/utils/postProductionDue'
 
 interface PostProductionStatsProps {
   items: PostProductionItem[]
 }
 
 export function PostProductionStats({ items }: PostProductionStatsProps) {
-  const todayStr = new Date().toISOString().split('T')[0]
+  const closedWorkOrderKeys = getClosedWorkOrderKeys()
 
   const total = items.length
   const notStarted = items.filter(
@@ -29,14 +30,7 @@ export function PostProductionStats({ items }: PostProductionStatsProps) {
   const delivered = items.filter(
     (i) => i.status === 'delivered'
   ).length
-  const overdue = items.filter(
-    (i) =>
-      i.due_date &&
-      i.due_date < todayStr &&
-      i.status !== 'completed' &&
-      i.status !== 'delivered' &&
-      i.status !== 'done'
-  ).length
+  const overdue = items.filter((i) => isDeliverableOverdue(i, closedWorkOrderKeys)).length
 
   const cards = [
     { title: 'Total Tasks', count: total, icon: Layers, color: 'text-[#5B3FD9]', bg: 'bg-[#5B3FD9]/10' },
@@ -50,7 +44,7 @@ export function PostProductionStats({ items }: PostProductionStatsProps) {
   ]
 
   return (
-    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3 font-sans">
+    <div className="grid grid-cols-2 sm:grid-cols-4 2xl:grid-cols-8 gap-3 font-sans">
       {cards.map((card, idx) => {
         const Icon = card.icon
         return (
@@ -62,7 +56,7 @@ export function PostProductionStats({ items }: PostProductionStatsProps) {
               <Icon size={18} />
             </div>
             <div className="min-w-0">
-              <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block truncate">
+              <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block leading-tight" title={card.title}>
                 {card.title}
               </span>
               <span className="text-base font-extrabold text-[#111827] font-mono leading-none">

@@ -52,7 +52,7 @@ export function RecordReceiptModal({
       remarks,
     })
 
-    toast.success(`🟢 Recorded Receipt of ₹${amount.toLocaleString()}! Receipt #${payment.receipt_number} generated.`)
+    toast.success(`🟢 Recorded Receipt of ₹${amount.toLocaleString('en-IN')}! Receipt #${payment.receipt_number} generated.`)
     onSaved()
     onClose()
   }
@@ -92,7 +92,7 @@ export function RecordReceiptModal({
               <span className="text-[11px] text-emerald-600">Receipt will reduce this balance</span>
             </div>
             <span className="font-mono font-extrabold text-base text-emerald-700">
-              ₹{balanceAmount.toLocaleString()}
+              ₹{balanceAmount.toLocaleString('en-IN')}
             </span>
           </div>
 

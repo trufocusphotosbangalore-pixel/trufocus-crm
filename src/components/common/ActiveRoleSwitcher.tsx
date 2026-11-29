@@ -29,7 +29,7 @@ export function ActiveRoleSwitcher() {
         title="Owner/Admin Role Switcher: Test CRM as different team roles"
       >
         <ShieldCheck size={14} className="text-[#5B3FD9]" />
-        <span>Role: <strong className="font-extrabold">{activeRoleConfig?.role_name || 'Owner'}</strong></span>
+        <span>Role: <strong className="font-extrabold">{activeRoleConfig?.role_name || (activeRoleId === 'owner' ? 'Owner' : 'Administrator')}</strong></span>
         <ChevronDown size={13} className={`transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`} />
       </button>
 

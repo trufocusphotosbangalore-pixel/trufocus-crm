@@ -11,6 +11,7 @@ import {
   isAlbumDesignBlocked,
   isCinematicFilmBlocked,
 } from '@/services/postProductionStore'
+import { belongsToClosedWorkOrder, getClosedWorkOrderKeys, isDeliverableDone } from '@/utils/postProductionDue'
 
 interface PostProductionTableProps {
   items: PostProductionItem[]
@@ -27,18 +28,19 @@ function getDeliverableIcon(name: string) {
   return Layers
 }
 
-function getDueDateSubtext(dueDateStr?: string | null, status?: string): { text: string; color: string } {
-  if (!dueDateStr) return { text: 'No due date', color: 'text-gray-400' }
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-  const due = new Date(dueDateStr)
-  due.setHours(0, 0, 0, 0)
-  const diffTime = due.getTime() - today.getTime()
-  const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24))
-
-  if (status === 'completed' || status === 'delivered' || status === 'done') {
+function getDueDateSubtext(item: PostProductionItem, closedWorkOrderKeys: Set<string>): { text: string; color: string } {
+  if (isDeliverableDone(item)) {
     return { text: 'Completed', color: 'text-emerald-600 font-bold' }
   }
+  if (belongsToClosedWorkOrder(item, closedWorkOrderKeys)) {
+    return { text: 'Work order closed', color: 'text-gray-500 font-medium' }
+  }
+  if (!item.due_date) return { text: 'No due date', color: 'text-gray-400' }
+  const [y, m, d] = item.due_date.slice(0, 10).split('-').map(Number)
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  const due = new Date(y, (m || 1) - 1, d || 1)
+  const diffDays = Math.round((due.getTime() - today.getTime()) / (1000 * 60 * 60 * 24))
 
   if (diffDays < 0) {
     return { text: 'Overdue', color: 'text-red-600 font-bold' }
@@ -59,6 +61,7 @@ export function PostProductionTable({
 }: PostProductionTableProps) {
   const activeTeamMembers = getTeamMembers().filter((m) => m.status === 'active')
   const [assigningId, setAssigningId] = useState<string | null>(null)
+  const closedWorkOrderKeys = getClosedWorkOrderKeys()
 
   if (items.length === 0) {
     return (
@@ -74,7 +77,7 @@ export function PostProductionTable({
       <div className="md:hidden space-y-3 p-3 bg-[#FAFAFC]">
         {items.map((item) => {
           const statusCfg = STATUS_COLORS[item.status] || STATUS_COLORS['not_started']
-          const dueSub = getDueDateSubtext(item.due_date, item.status)
+          const dueSub = getDueDateSubtext(item, closedWorkOrderKeys)
           return (
             <div
               key={item.id}
@@ -157,7 +160,7 @@ export function PostProductionTable({
             {items.map((item) => {
               const statusConfig = STATUS_COLORS[item.status] || STATUS_COLORS.not_started
               const DelivIcon = getDeliverableIcon(item.deliverable_name)
-              const dueSub = getDueDateSubtext(item.due_date, item.status)
+              const dueSub = getDueDateSubtext(item, closedWorkOrderKeys)
 
               const pri = (item.priority || 'medium').toLowerCase()
               let priorityBadge = <span className="px-2 py-0.5 rounded text-[10px] font-extrabold uppercase bg-gray-100 text-gray-700">LOW</span>

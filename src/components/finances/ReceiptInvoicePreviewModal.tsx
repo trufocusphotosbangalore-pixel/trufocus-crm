@@ -63,7 +63,7 @@ export function ReceiptInvoicePreviewModal({
     const cleanNum = customerMobile.replace(/[^\d]/g, '')
     const docNo = type === 'receipt' ? receipt?.receipt_number : invoice?.invoice_number
     const amt = type === 'receipt' ? receipt?.amount : invoice?.total_amount
-    const msg = `Hello! Please find your official ${brandName} ${type.toUpperCase()} (${docNo}) for amount ₹${amt?.toLocaleString()}. Issued by ${legalName}. Thank you!`
+    const msg = `Hello! Please find your official ${brandName} ${type.toUpperCase()} (${docNo}) for amount ₹${amt?.toLocaleString('en-IN')}. Issued by ${legalName}. Thank you!`
     window.open(`https://wa.me/${cleanNum}?text=${encodeURIComponent(msg)}`, '_blank')
   }
 
@@ -187,7 +187,7 @@ export function ReceiptInvoicePreviewModal({
                     <td className="p-3 font-semibold uppercase">{PAYMENT_MODE_LABELS[receipt?.payment_mode || 'upi']}</td>
                     <td className="p-3 font-mono">{receipt?.transaction_ref || 'N/A'}</td>
                     <td className="p-3 font-mono font-extrabold text-base text-right text-emerald-600">
-                      ₹{(receipt?.amount || 0).toLocaleString()}
+                      ₹{(receipt?.amount || 0).toLocaleString('en-IN')}
                     </td>
                   </tr>
                 </tbody>
@@ -209,12 +209,12 @@ export function ReceiptInvoicePreviewModal({
                     <td className="p-3 font-bold text-gray-900 font-sans">
                       Complete Photography & Videography Coverage ({invoice?.work_order_number})
                     </td>
-                    <td className="p-3 text-right">₹{(invoice?.subtotal_amount || 0).toLocaleString()}</td>
+                    <td className="p-3 text-right">₹{(invoice?.subtotal_amount || 0).toLocaleString('en-IN')}</td>
                     {(invoice?.gst_amount || 0) > 0 && (
-                      <td className="p-3 text-right">₹{(invoice?.gst_amount || 0).toLocaleString()}</td>
+                      <td className="p-3 text-right">₹{(invoice?.gst_amount || 0).toLocaleString('en-IN')}</td>
                     )}
                     <td className="p-3 text-right font-extrabold text-base text-[#5B3FD9]">
-                      ₹{(invoice?.total_amount || 0).toLocaleString()}
+                      ₹{(invoice?.total_amount || 0).toLocaleString('en-IN')}
                     </td>
                   </tr>
                 </tbody>

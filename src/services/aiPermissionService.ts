@@ -69,7 +69,7 @@ export function checkAIPermission(options: CheckAIPermissionOptions): CheckAIPer
 
   const activeRoleId = getActiveRoleId() || 'owner'
   const roleConfigs = loadAllRoleConfigs()
-  const activeRoleConfig = roleConfigs.find((r: any) => r.role_id === activeRoleId) || roleConfigs[0]
+  const activeRoleConfig = roleConfigs.find((r: any) => r.role_id === activeRoleId)
 
   const accounts = getCachedUserAccounts()
   const loggedUser = accounts.find((a) => a.role_id === activeRoleId) || accounts[0]

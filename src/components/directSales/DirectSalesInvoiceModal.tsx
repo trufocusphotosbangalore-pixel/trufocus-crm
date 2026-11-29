@@ -86,7 +86,7 @@ export function DirectSalesInvoiceModal({
 
   const handleShareWhatsApp = () => {
     const text = encodeURIComponent(
-      `Hello ${invoice.customer_name},\n\nThank you for choosing ${brandName}!\nHere is your GST Invoice details:\nInvoice #: ${invoice.invoice_number}\nOrder Type: ${invoice.order_type === 'podcast' ? 'Podcast Studio' : 'Studio Expose'}\nTotal Amount: ₹${invoice.total_amount.toLocaleString()}\nAmount Paid: ₹${invoice.amount_paid.toLocaleString()}\nBalance Due: ₹${invoice.balance_due.toLocaleString()}\n\nOfficial Invoice by ${legalName}\nHave a great day!`
+      `Hello ${invoice.customer_name},\n\nThank you for choosing ${brandName}!\nHere is your GST Invoice details:\nInvoice #: ${invoice.invoice_number}\nOrder Type: ${invoice.order_type === 'podcast' ? 'Podcast Studio' : 'Studio Expose'}\nTotal Amount: ₹${invoice.total_amount.toLocaleString('en-IN')}\nAmount Paid: ₹${invoice.amount_paid.toLocaleString('en-IN')}\nBalance Due: ₹${invoice.balance_due.toLocaleString('en-IN')}\n\nOfficial Invoice by ${legalName}\nHave a great day!`
     )
     const phone = (invoice.mobile || '').replace(/\D/g, '')
     const url = phone ? `https://wa.me/${phone}?text=${text}` : `https://wa.me/?text=${text}`
@@ -96,7 +96,7 @@ export function DirectSalesInvoiceModal({
   const handleShareEmail = () => {
     const subject = encodeURIComponent(`GST Invoice ${invoice.invoice_number} from ${brandName}`)
     const body = encodeURIComponent(
-      `Dear ${invoice.customer_name},\n\nPlease find your GST invoice details below:\n\nInvoice #: ${invoice.invoice_number}\nBrand: ${brandName}\nLegal Company: ${legalName}\nGSTIN: ${profile.gst_number || 'N/A'}\nTotal Amount: ₹${invoice.total_amount.toLocaleString()}\nAmount Paid: ₹${invoice.amount_paid.toLocaleString()}\nBalance Due: ₹${invoice.balance_due.toLocaleString()}\n\nThank you!\n${brandName} Team`
+      `Dear ${invoice.customer_name},\n\nPlease find your GST invoice details below:\n\nInvoice #: ${invoice.invoice_number}\nBrand: ${brandName}\nLegal Company: ${legalName}\nGSTIN: ${profile.gst_number || 'N/A'}\nTotal Amount: ₹${invoice.total_amount.toLocaleString('en-IN')}\nAmount Paid: ₹${invoice.amount_paid.toLocaleString('en-IN')}\nBalance Due: ₹${invoice.balance_due.toLocaleString('en-IN')}\n\nThank you!\n${brandName} Team`
     )
     window.open(`mailto:${invoice.email || ''}?subject=${subject}&body=${body}`, '_blank')
   }
@@ -214,13 +214,13 @@ export function DirectSalesInvoiceModal({
                     <p className="text-[11px] text-gray-400">{item.category_name}</p>
                   </td>
                   <td className="p-3 text-center font-mono font-bold">{item.quantity}</td>
-                  <td className="p-3 text-right font-mono">₹{item.unit_price.toLocaleString()}</td>
+                  <td className="p-3 text-right font-mono">₹{item.unit_price.toLocaleString('en-IN')}</td>
                   <td className="p-3 text-right font-mono text-red-600">
-                    {item.discount_amount > 0 ? `-₹${item.discount_amount.toLocaleString()}` : '—'}
+                    {item.discount_amount > 0 ? `-₹${item.discount_amount.toLocaleString('en-IN')}` : '—'}
                   </td>
                   <td className="p-3 text-center font-mono">{item.gst_percent}%</td>
                   <td className="p-3 text-right font-mono font-bold text-[#111827]">
-                    ₹{item.total_amount.toLocaleString()}
+                    ₹{item.total_amount.toLocaleString('en-IN')}
                   </td>
                 </tr>
               ))}
@@ -232,27 +232,27 @@ export function DirectSalesInvoiceModal({
             <div className="w-full sm:w-80 bg-gray-50 rounded-2xl p-4 border border-gray-200 space-y-2 text-xs font-sans">
               <div className="flex justify-between text-gray-600">
                 <span>Subtotal (Net):</span>
-                <span className="font-mono font-bold">₹{invoice.subtotal_amount.toLocaleString()}</span>
+                <span className="font-mono font-bold">₹{invoice.subtotal_amount.toLocaleString('en-IN')}</span>
               </div>
               <div className="flex justify-between text-gray-600">
                 <span>Total Item Discounts:</span>
-                <span className="font-mono font-bold text-red-600">-₹{invoice.discount_amount.toLocaleString()}</span>
+                <span className="font-mono font-bold text-red-600">-₹{invoice.discount_amount.toLocaleString('en-IN')}</span>
               </div>
               <div className="flex justify-between text-gray-600">
                 <span>GST Tax ({invoice.is_gst_included ? 'Inclusive' : 'Exclusive'}):</span>
-                <span className="font-mono font-bold text-purple-700">₹{invoice.gst_amount.toLocaleString()}</span>
+                <span className="font-mono font-bold text-purple-700">₹{invoice.gst_amount.toLocaleString('en-IN')}</span>
               </div>
               <div className="border-t border-gray-300 pt-2 flex justify-between text-base font-extrabold text-[#111827]">
                 <span>Grand Total:</span>
-                <span className="font-mono text-[#5B3FD9]">₹{invoice.total_amount.toLocaleString()}</span>
+                <span className="font-mono text-[#5B3FD9]">₹{invoice.total_amount.toLocaleString('en-IN')}</span>
               </div>
               <div className="flex justify-between text-xs font-bold text-emerald-700 border-t border-gray-200 pt-1">
                 <span>Amount Paid:</span>
-                <span className="font-mono">₹{invoice.amount_paid.toLocaleString()}</span>
+                <span className="font-mono">₹{invoice.amount_paid.toLocaleString('en-IN')}</span>
               </div>
               <div className="flex justify-between text-xs font-bold text-red-600">
                 <span>Balance Due:</span>
-                <span className="font-mono">₹{invoice.balance_due.toLocaleString()}</span>
+                <span className="font-mono">₹{invoice.balance_due.toLocaleString('en-IN')}</span>
               </div>
             </div>
           </div>

@@ -62,7 +62,7 @@ export function generateCustomerReceiptsReport(filter?: ReportFilter): ReportDat
     p.customer_name,
     (p.payment_mode || 'upi').toUpperCase(),
     p.transaction_ref || '—',
-    `₹${p.amount.toLocaleString()}`,
+    `₹${p.amount.toLocaleString('en-IN')}`,
   ])
 
   const totalAmount = filtered.reduce((sum, p) => sum + p.amount, 0)
@@ -74,7 +74,7 @@ export function generateCustomerReceiptsReport(filter?: ReportFilter): ReportDat
     rows,
     summary: {
       'Total Receipts Count': filtered.length,
-      'Total Amount Received': `₹${totalAmount.toLocaleString()}`,
+      'Total Amount Received': `₹${totalAmount.toLocaleString('en-IN')}`,
     },
   }
 }
@@ -94,7 +94,7 @@ export function generateProjectExpensesReport(filter?: ReportFilter): ReportData
     e.work_order_number,
     e.paid_to,
     (e.payment_mode || 'upi').toUpperCase(),
-    `₹${e.amount.toLocaleString()}`,
+    `₹${e.amount.toLocaleString('en-IN')}`,
   ])
 
   const totalAmount = filtered.reduce((sum, e) => sum + e.amount, 0)
@@ -106,7 +106,7 @@ export function generateProjectExpensesReport(filter?: ReportFilter): ReportData
     rows,
     summary: {
       'Total Expense Entries': filtered.length,
-      'Total Expense Amount': `₹${totalAmount.toLocaleString()}`,
+      'Total Expense Amount': `₹${totalAmount.toLocaleString('en-IN')}`,
     },
   }
 }
@@ -127,7 +127,7 @@ export function generateFreelancerPaymentsReport(filter?: ReportFilter): ReportD
     p.employee_name,
     p.payment_status.toUpperCase(),
     (p.payment_mode || 'upi').toUpperCase(),
-    `₹${p.amount.toLocaleString()}`,
+    `₹${p.amount.toLocaleString('en-IN')}`,
   ])
 
   const totalAmount = filtered.reduce((sum, p) => sum + p.amount, 0)
@@ -139,7 +139,7 @@ export function generateFreelancerPaymentsReport(filter?: ReportFilter): ReportD
     rows,
     summary: {
       'Total Payouts Count': filtered.length,
-      'Total Payout Amount': `₹${totalAmount.toLocaleString()}`,
+      'Total Payout Amount': `₹${totalAmount.toLocaleString('en-IN')}`,
     },
   }
 }
@@ -158,7 +158,7 @@ export function generateTravelExpensesReport(filter?: ReportFilter): ReportData 
     e.paid_to,
     e.description || 'Travel & Logistics',
     e.remarks || '—',
-    `₹${e.amount.toLocaleString()}`,
+    `₹${e.amount.toLocaleString('en-IN')}`,
   ])
 
   const totalAmount = filtered.reduce((sum, e) => sum + e.amount, 0)
@@ -170,7 +170,7 @@ export function generateTravelExpensesReport(filter?: ReportFilter): ReportData 
     rows,
     summary: {
       'Total Travel Entries': filtered.length,
-      'Total Travel Expense': `₹${totalAmount.toLocaleString()}`,
+      'Total Travel Expense': `₹${totalAmount.toLocaleString('en-IN')}`,
     },
   }
 }
@@ -197,19 +197,19 @@ export function generateProfitAndLossReport(filter?: ReportFilter): ReportData {
 
   const rows = [
     ['1. REVENUE (MONEY IN)', '', ''],
-    ['Total Agreed Contract Value (Net)', '', `₹${totalPackageValue.toLocaleString()}`],
-    ['Total Customer Payments Received', '', `₹${totalRevenue.toLocaleString()}`],
+    ['Total Agreed Contract Value (Net)', '', `₹${totalPackageValue.toLocaleString('en-IN')}`],
+    ['Total Customer Payments Received', '', `₹${totalRevenue.toLocaleString('en-IN')}`],
     ['', '', ''],
     ['2. DIRECT EXPENSES & CREW PAYOUTS', '', ''],
-    ['Freelancer & Crew Payouts', '', `₹${totalCrewPayouts.toLocaleString()}`],
-    ['Project Operating Expenses (Equipment, Conveyance, Food)', '', `₹${totalProjectExpenses.toLocaleString()}`],
+    ['Freelancer & Crew Payouts', '', `₹${totalCrewPayouts.toLocaleString('en-IN')}`],
+    ['Project Operating Expenses (Equipment, Conveyance, Food)', '', `₹${totalProjectExpenses.toLocaleString('en-IN')}`],
     ['', '', ''],
     ['3. STUDIO STANDING EXPENSES', '', ''],
-    ['Company Monthly Standing Expenses', '', `₹${totalCompanyExpenses.toLocaleString()}`],
+    ['Company Monthly Standing Expenses', '', `₹${totalCompanyExpenses.toLocaleString('en-IN')}`],
     ['', '', ''],
     ['4. SUMMARY PROFITABILITY', '', ''],
-    ['Total Studio Operating Outflow', '', `₹${totalExpensesAll.toLocaleString()}`],
-    ['NET STUDIO PROFIT', '', `₹${netProfit.toLocaleString()}`],
+    ['Total Studio Operating Outflow', '', `₹${totalExpensesAll.toLocaleString('en-IN')}`],
+    ['NET STUDIO PROFIT', '', `₹${netProfit.toLocaleString('en-IN')}`],
     ['NET PROFIT MARGIN (%)', '', `${profitMarginPercent}%`],
   ]
 
@@ -219,9 +219,9 @@ export function generateProfitAndLossReport(filter?: ReportFilter): ReportData {
     headers: ['Financial Category', 'Details', 'Amount (INR)'],
     rows,
     summary: {
-      'Total Customer Receipts': `₹${totalRevenue.toLocaleString()}`,
-      'Total Operating Outflow': `₹${totalExpensesAll.toLocaleString()}`,
-      'Net Studio Profit': `₹${netProfit.toLocaleString()}`,
+      'Total Customer Receipts': `₹${totalRevenue.toLocaleString('en-IN')}`,
+      'Total Operating Outflow': `₹${totalExpensesAll.toLocaleString('en-IN')}`,
+      'Net Studio Profit': `₹${netProfit.toLocaleString('en-IN')}`,
       'Profit Margin': `${profitMarginPercent}%`,
     },
   }
@@ -241,9 +241,9 @@ export function generateOutstandingReceiptsReport(filter?: ReportFilter): Report
     g.mobile,
     formatDate(g.booking_date || new Date().toISOString()),
     g.event_type,
-    `₹${g.net_amount.toLocaleString()}`,
-    `₹${g.amount_received.toLocaleString()}`,
-    `₹${g.balance_amount.toLocaleString()}`,
+    `₹${g.net_amount.toLocaleString('en-IN')}`,
+    `₹${g.amount_received.toLocaleString('en-IN')}`,
+    `₹${g.balance_amount.toLocaleString('en-IN')}`,
     `${g.payment_percentage}%`,
   ])
 
@@ -256,7 +256,7 @@ export function generateOutstandingReceiptsReport(filter?: ReportFilter): Report
     rows,
     summary: {
       'Projects Pending Payment': filtered.length,
-      'Total Balance Outstanding': `₹${totalOutstanding.toLocaleString()}`,
+      'Total Balance Outstanding': `₹${totalOutstanding.toLocaleString('en-IN')}`,
     },
   }
 }
@@ -284,35 +284,35 @@ export function generateCustomerFinancialStatement(workOrderId: string): ReportD
     ['Booking Date', formatDate(group.booking_date || new Date().toISOString()), 'Last Payment Date', group.last_payment_date ? formatDate(group.last_payment_date) : 'N/A'],
     ['', '', '', ''],
     ['PACKAGE FINANCIAL BREAKDOWN', '', '', ''],
-    ['Gross Package Amount', `₹${group.package_amount.toLocaleString()}`, 'GST Amount', `₹${group.gst_amount.toLocaleString()}`],
-    ['Discount Applied', `₹${group.discount_amount.toLocaleString()}`, 'Net Agreed Amount', `₹${group.net_amount.toLocaleString()}`],
+    ['Gross Package Amount', `₹${group.package_amount.toLocaleString('en-IN')}`, 'GST Amount', `₹${group.gst_amount.toLocaleString('en-IN')}`],
+    ['Discount Applied', `₹${group.discount_amount.toLocaleString('en-IN')}`, 'Net Agreed Amount', `₹${group.net_amount.toLocaleString('en-IN')}`],
     ['', '', '', ''],
     ['CUSTOMER RECEIPTS (MONEY IN)', '', '', ''],
     ...group.payments.map((p) => [
       `Receipt ${p.receipt_number}`,
       formatDate(p.payment_date || new Date().toISOString()),
       (p.payment_mode || 'upi').toUpperCase(),
-      `₹${p.amount.toLocaleString()}`,
+      `₹${p.amount.toLocaleString('en-IN')}`,
     ]),
-    ['Total Amount Received', `₹${group.amount_received.toLocaleString()}`, 'Outstanding Balance', `₹${group.balance_amount.toLocaleString()}`],
+    ['Total Amount Received', `₹${group.amount_received.toLocaleString('en-IN')}`, 'Outstanding Balance', `₹${group.balance_amount.toLocaleString('en-IN')}`],
     ['', '', '', ''],
     ['PROJECT EXPENSES & CREW PAYOUTS (MONEY OUT)', '', '', ''],
     ...group.payouts.map((po) => [
       `Crew Payout: ${po.employee_name}`,
       po.service_name,
       po.payment_status.toUpperCase(),
-      `₹${po.amount.toLocaleString()}`,
+      `₹${po.amount.toLocaleString('en-IN')}`,
     ]),
     ...group.expenses.map((pe) => [
       `Project Expense: ${pe.category}`,
       pe.paid_to,
       pe.description,
-      `₹${pe.amount.toLocaleString()}`,
+      `₹${pe.amount.toLocaleString('en-IN')}`,
     ]),
-    ['Total Project Outflows', `₹${(group.total_payouts + group.total_expenses).toLocaleString()}`, '', ''],
+    ['Total Project Outflows', `₹${(group.total_payouts + group.total_expenses).toLocaleString('en-IN')}`, '', ''],
     ['', '', '', ''],
     ['PROJECT PROFITABILITY SUMMARY', '', '', ''],
-    ['Net Contract Revenue', `₹${group.net_amount.toLocaleString()}`, 'Net Studio Profit', `₹${group.net_profit.toLocaleString()}`],
+    ['Net Contract Revenue', `₹${group.net_amount.toLocaleString('en-IN')}`, 'Net Studio Profit', `₹${group.net_profit.toLocaleString('en-IN')}`],
     ['Profit Margin (%)', `${group.profit_margin_percent}%`, 'Payment Status', group.balance_amount === 0 ? 'FULLY PAID' : 'PARTIAL / PENDING'],
   ]
 
@@ -322,10 +322,10 @@ export function generateCustomerFinancialStatement(workOrderId: string): ReportD
     headers: ['Section / Parameter', 'Details / Date', 'Reference / Mode', 'Amount (INR)'],
     rows,
     summary: {
-      'Net Contract Value': `₹${group.net_amount.toLocaleString()}`,
-      'Total Received': `₹${group.amount_received.toLocaleString()}`,
-      'Balance Remaining': `₹${group.balance_amount.toLocaleString()}`,
-      'Net Project Profit': `₹${group.net_profit.toLocaleString()}`,
+      'Net Contract Value': `₹${group.net_amount.toLocaleString('en-IN')}`,
+      'Total Received': `₹${group.amount_received.toLocaleString('en-IN')}`,
+      'Balance Remaining': `₹${group.balance_amount.toLocaleString('en-IN')}`,
+      'Net Project Profit': `₹${group.net_profit.toLocaleString('en-IN')}`,
     },
   }
 }

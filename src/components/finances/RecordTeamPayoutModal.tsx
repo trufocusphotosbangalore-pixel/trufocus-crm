@@ -56,7 +56,7 @@ export function RecordTeamPayoutModal({
       remarks,
     })
 
-    toast.success(`Recorded ₹${amount.toLocaleString()} payout for ${empName}!`)
+    toast.success(`Recorded ₹${amount.toLocaleString('en-IN')} payout for ${empName}!`)
     onSaved()
     onClose()
   }

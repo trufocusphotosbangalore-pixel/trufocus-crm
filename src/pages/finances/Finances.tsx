@@ -139,44 +139,44 @@ export default function Finances() {
       {/* 8 Dynamic Summary KPI Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3 font-sans">
         <div className="bg-white rounded-2xl border border-[#E5E7EB] p-3.5 shadow-xs">
-          <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">Total Received</span>
+          <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">Total Received (All Time)</span>
           <span className="text-base font-extrabold text-emerald-600 font-mono mt-1 block">
-            ₹{totalReceived.toLocaleString()}
+            ₹{totalReceived.toLocaleString('en-IN')}
           </span>
         </div>
 
         <div className="bg-white rounded-2xl border border-[#E5E7EB] p-3.5 shadow-xs">
           <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">Balance Due</span>
           <span className="text-base font-extrabold text-amber-600 font-mono mt-1 block">
-            ₹{totalBalanceDue.toLocaleString()}
+            ₹{totalBalanceDue.toLocaleString('en-IN')}
           </span>
         </div>
 
         <div className="bg-white rounded-2xl border border-[#E5E7EB] p-3.5 shadow-xs">
           <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">Team Payouts</span>
           <span className="text-base font-extrabold text-blue-600 font-mono mt-1 block">
-            ₹{totalTeamPayouts.toLocaleString()}
+            ₹{totalTeamPayouts.toLocaleString('en-IN')}
           </span>
         </div>
 
         <div className="bg-white rounded-2xl border border-[#E5E7EB] p-3.5 shadow-xs">
           <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">Project Expenses</span>
           <span className="text-base font-extrabold text-red-600 font-mono mt-1 block">
-            ₹{totalProjectExpenses.toLocaleString()}
+            ₹{totalProjectExpenses.toLocaleString('en-IN')}
           </span>
         </div>
 
         <div className="bg-white rounded-2xl border border-purple-200 bg-purple-50/30 p-3.5 shadow-xs">
           <span className="text-[10px] font-bold text-purple-700 uppercase tracking-wider block">Net Studio Profit</span>
           <span className="text-base font-extrabold text-[#5B3FD9] font-mono mt-1 block">
-            ₹{totalNetProfit.toLocaleString()}
+            ₹{totalNetProfit.toLocaleString('en-IN')}
           </span>
         </div>
 
         <div className="bg-white rounded-2xl border border-[#E5E7EB] p-3.5 shadow-xs">
           <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">GST Collected</span>
           <span className="text-base font-extrabold text-gray-900 font-mono mt-1 block">
-            ₹{totalGstCollected.toLocaleString()}
+            ₹{totalGstCollected.toLocaleString('en-IN')}
           </span>
         </div>
 
@@ -285,7 +285,7 @@ export default function Finances() {
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-extrabold text-[#111827]">Studio Company Standing Expenses</h3>
             <span className="font-mono font-extrabold text-red-600 text-sm">
-              Total Expenses: ₹{totalCompanyExpenses.toLocaleString()}
+              Total Expenses: ₹{totalCompanyExpenses.toLocaleString('en-IN')}
             </span>
           </div>
 
@@ -313,9 +313,9 @@ export default function Finances() {
                     <tr key={exp.id} className="hover:bg-gray-50/80 transition-colors">
                       <td className="px-3.5 py-3 font-bold text-gray-900">{exp.category}</td>
                       <td className="px-3.5 py-3 font-semibold text-gray-700">{exp.vendor}</td>
-                      <td className="px-3.5 py-3 font-mono font-extrabold text-red-600">₹{exp.amount.toLocaleString()}</td>
+                      <td className="px-3.5 py-3 font-mono font-extrabold text-red-600">₹{exp.amount.toLocaleString('en-IN')}</td>
                       <td className="px-3.5 py-3 text-gray-600">{formatDate(exp.expense_date)}</td>
-                      <td className="px-3.5 py-3 font-mono text-gray-500">{exp.gst_amount ? `₹${exp.gst_amount.toLocaleString()}` : '—'}</td>
+                      <td className="px-3.5 py-3 font-mono text-gray-500">{exp.gst_amount ? `₹${exp.gst_amount.toLocaleString('en-IN')}` : '—'}</td>
                       <td className="px-3.5 py-3 text-gray-500 italic">{exp.remarks || '—'}</td>
                     </tr>
                   ))

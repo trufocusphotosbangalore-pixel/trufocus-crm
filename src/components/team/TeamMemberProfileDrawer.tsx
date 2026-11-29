@@ -134,7 +134,7 @@ export function TeamMemberProfileDrawer({
                     {member.team_type === 'freelancer' ? 'Daily Rate' : 'Monthly Salary'}
                   </span>
                   <span className="font-mono font-extrabold text-[#5B3FD9]">
-                    ₹{((member.team_type === 'freelancer' ? member.daily_rate : member.monthly_salary) || 0).toLocaleString()}
+                    ₹{((member.team_type === 'freelancer' ? member.daily_rate : member.monthly_salary) || 0).toLocaleString('en-IN')}
                   </span>
                 </div>
                 <div>

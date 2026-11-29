@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { X, Calendar, Package, CreditCard, FileText, MapPin, Phone, Share2, ExternalLink, Copy, Check, AlertTriangle, Link2 } from 'lucide-react'
 import { cn } from '@/utils/cn'
 import { WOStatusBadge, PaymentStatusBadge, ContractStatusBadge, ProgressBar } from './WorkOrderBadges'
+import { getWorkOrderDisplayProgress } from '@/utils/workOrderStatusEngine'
 import type { WorkOrder } from '@/types/workOrders'
 import { formatGoogleMapsUrl } from '@/utils/googleMapsValidator'
 import { toast } from 'react-hot-toast'
@@ -101,7 +102,7 @@ export function WorkOrderViewDrawer({ workOrder: wo, onClose, onEdit, onSharePor
           <PaymentStatusBadge status={wo.payment_status} />
           <ContractStatusBadge status={wo.contract_status} />
           <div className="flex-1 min-w-[120px]">
-            <ProgressBar value={wo.progress_percent} />
+            <ProgressBar value={getWorkOrderDisplayProgress(wo)} />
           </div>
         </div>
 

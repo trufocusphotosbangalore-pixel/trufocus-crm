@@ -10,7 +10,7 @@ export function ActivityLogTab({ workOrder }: ActivityLogTabProps) {
   const paidAmount = workOrder.payment?.amount_received || 0
   const defaultLogs = [
     { action: 'Customer Logged into Portal', user: workOrder.customer_name, date: workOrder.created_at, details: 'Authenticated via 4-Digit PIN' },
-    { action: 'Payment Captured (Razorpay)', user: 'Customer Portal', date: workOrder.created_at, details: `Amount: ₹${paidAmount.toLocaleString()}` },
+    { action: 'Payment Captured (Razorpay)', user: 'Customer Portal', date: workOrder.created_at, details: `Amount: ₹${paidAmount.toLocaleString('en-IN')}` },
     { action: 'Work Order Details Modified', user: 'Operations Manager', date: workOrder.created_at, details: 'Updated event venue and special notes' },
     { action: 'Portal Security PIN Generated', user: 'System', date: workOrder.created_at, details: 'PIN: 1234' },
   ]

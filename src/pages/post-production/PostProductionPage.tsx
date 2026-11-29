@@ -19,6 +19,7 @@ import { DeliverableDetailsDrawer } from '@/components/postProduction/Deliverabl
 import type { PostProductionItem, DeliverableStatus, DeliverablePriority } from '@/types/postProduction'
 import { toast } from 'react-hot-toast'
 import { DocumentManagerWidget } from '@/components/documents/DocumentManagerWidget'
+import { getClosedWorkOrderKeys, getLocalISODate, isDeliverableOpen, isDeliverableOverdue } from '@/utils/postProductionDue'
 
 export default function PostProductionPage() {
   const [items, setItems] = useState<PostProductionItem[]>([])
@@ -120,12 +121,10 @@ export default function PostProductionPage() {
   }, [items])
 
   // Filter Pill Tab Counts
-  const todayStr = useMemo(() => new Date().toISOString().split('T')[0], [])
-  const tomorrowStr = useMemo(() => {
-    const d = new Date()
-    d.setDate(d.getDate() + 1)
-    return d.toISOString().split('T')[0]
-  }, [])
+  const todayStr = useMemo(() => getLocalISODate(), [])
+  const tomorrowStr = useMemo(() => getLocalISODate(1), [])
+  // Tasks of completed/cancelled work orders are not flagged as overdue or due.
+  const closedWorkOrderKeys = useMemo(() => getClosedWorkOrderKeys(), [items])
 
   const userIdentifiers = useMemo(() => {
     const ids = new Set<string>()
@@ -148,9 +147,9 @@ export default function PostProductionPage() {
       return idList.some((target) => (edId && edId === target) || (edName && (edName === target || edName.includes(target))))
     }).length
 
-    const overdue = items.filter((i) => i.due_date && i.due_date < todayStr && i.status !== 'completed' && i.status !== 'delivered' && i.status !== 'done').length
-    const dueToday = items.filter((i) => i.due_date === todayStr && i.status !== 'completed' && i.status !== 'delivered' && i.status !== 'done').length
-    const dueTomorrow = items.filter((i) => i.due_date === tomorrowStr && i.status !== 'completed' && i.status !== 'delivered' && i.status !== 'done').length
+    const overdue = items.filter((i) => isDeliverableOverdue(i, closedWorkOrderKeys, todayStr)).length
+    const dueToday = items.filter((i) => i.due_date === todayStr && isDeliverableOpen(i, closedWorkOrderKeys)).length
+    const dueTomorrow = items.filter((i) => i.due_date === tomorrowStr && isDeliverableOpen(i, closedWorkOrderKeys)).length
     const unassigned = items.filter((i) => !i.assigned_editor_name && !i.assigned_editor_id).length
 
     return {
@@ -161,7 +160,7 @@ export default function PostProductionPage() {
       dueTomorrow,
       unassigned,
     }
-  }, [items, userIdentifiers, todayStr, tomorrowStr])
+  }, [items, userIdentifiers, todayStr, tomorrowStr, closedWorkOrderKeys])
 
   // Filter Items
   const filteredItems = useMemo(() => {
@@ -175,11 +174,11 @@ export default function PostProductionPage() {
         const matchesMy = idList.some((target) => (edId && edId === target) || (edName && (edName === target || edName.includes(target))))
         if (!matchesMy) return false
       } else if (pillTab === 'overdue') {
-        if (!item.due_date || item.due_date >= todayStr || item.status === 'completed' || item.status === 'delivered' || item.status === 'done') return false
+        if (!isDeliverableOverdue(item, closedWorkOrderKeys, todayStr)) return false
       } else if (pillTab === 'due_today') {
-        if (item.due_date !== todayStr) return false
+        if (item.due_date !== todayStr || !isDeliverableOpen(item, closedWorkOrderKeys)) return false
       } else if (pillTab === 'due_tomorrow') {
-        if (item.due_date !== tomorrowStr) return false
+        if (item.due_date !== tomorrowStr || !isDeliverableOpen(item, closedWorkOrderKeys)) return false
       } else if (pillTab === 'unassigned') {
         if (item.assigned_editor_name || item.assigned_editor_id) return false
       }
@@ -214,7 +213,7 @@ export default function PostProductionPage() {
       // Due Date Filter
       let matchesDueDate = true
       if (dueDateFilter === 'overdue') {
-        matchesDueDate = !!(item.due_date && item.due_date < todayStr && item.status !== 'completed' && item.status !== 'delivered')
+        matchesDueDate = isDeliverableOverdue(item, closedWorkOrderKeys, todayStr)
       } else if (dueDateFilter === 'due_today') {
         matchesDueDate = item.due_date === todayStr
       } else if (dueDateFilter === 'due_tomorrow') {
@@ -226,7 +225,7 @@ export default function PostProductionPage() {
 
       return matchesSearch && matchesStatus && matchesStaff && matchesPriority && matchesDueDate && matchesWorkOrder
     })
-  }, [items, pillTab, search, statusFilter, staffFilter, priorityFilter, dueDateFilter, workOrderFilter, todayStr, tomorrowStr, userIdentifiers])
+  }, [items, pillTab, search, statusFilter, staffFilter, priorityFilter, dueDateFilter, workOrderFilter, todayStr, tomorrowStr, userIdentifiers, closedWorkOrderKeys])
 
   const handleResetFilters = () => {
     setPillTab('all_tasks')

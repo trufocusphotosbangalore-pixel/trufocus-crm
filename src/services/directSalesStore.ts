@@ -288,7 +288,7 @@ export function createDirectSalesInvoice(data: {
   logFinancialAudit(
     'Direct Sales Invoice Created',
     newInvoice.id,
-    `Created ${newInvoice.order_type} invoice ${newInvoice.invoice_number} for ${newInvoice.customer_name}. Total ₹${grandTotal.toLocaleString()}, Paid ₹${amountPaid.toLocaleString()}`,
+    `Created ${newInvoice.order_type} invoice ${newInvoice.invoice_number} for ${newInvoice.customer_name}. Total ₹${grandTotal.toLocaleString('en-IN')}, Paid ₹${amountPaid.toLocaleString('en-IN')}`,
     newInvoice.invoice_number,
     newInvoice.created_by
   )

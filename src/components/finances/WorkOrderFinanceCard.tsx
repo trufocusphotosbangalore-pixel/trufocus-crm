@@ -95,7 +95,7 @@ export function WorkOrderFinanceCard({ group, onSaved }: WorkOrderFinanceCardPro
       setShowPermissionDeniedModal(true)
       return
     }
-    if (confirm(`Are you sure you want to delete customer receipt ${payment.receipt_number} for ₹${payment.amount.toLocaleString()}?`)) {
+    if (confirm(`Are you sure you want to delete customer receipt ${payment.receipt_number} for ₹${payment.amount.toLocaleString('en-IN')}?`)) {
       deletePaymentRecord(payment.id)
       toast.success(`Deleted receipt ${payment.receipt_number}!`)
       onSaved()
@@ -165,35 +165,35 @@ export function WorkOrderFinanceCard({ group, onSaved }: WorkOrderFinanceCardPro
           <div className="text-right">
             <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">Project Value</span>
             <span className="font-mono font-extrabold text-[#111827] text-sm">
-              ₹{group.net_amount.toLocaleString()}
+              ₹{group.net_amount.toLocaleString('en-IN')}
             </span>
           </div>
 
           <div className="text-right">
             <span className="text-[10px] font-bold text-emerald-700 uppercase tracking-wider block">🟢 Received</span>
             <span className="font-mono font-extrabold text-emerald-600 text-sm">
-              ₹{group.amount_received.toLocaleString()}
+              ₹{group.amount_received.toLocaleString('en-IN')}
             </span>
           </div>
 
           <div className="text-right">
             <span className="text-[10px] font-bold text-amber-700 uppercase tracking-wider block">Balance Due</span>
             <span className={`font-mono font-extrabold text-sm ${group.balance_amount > 0 ? 'text-amber-600' : 'text-gray-400'}`}>
-              ₹{group.balance_amount.toLocaleString()}
+              ₹{group.balance_amount.toLocaleString('en-IN')}
             </span>
           </div>
 
           <div className="text-right">
             <span className="text-[10px] font-bold text-rose-700 uppercase tracking-wider block">🔴 Total Outflow</span>
             <span className="font-mono font-extrabold text-rose-600 text-sm">
-              ₹{(group.total_payouts + group.total_expenses).toLocaleString()}
+              ₹{(group.total_payouts + group.total_expenses).toLocaleString('en-IN')}
             </span>
           </div>
 
           <div className="text-right">
             <span className="text-[10px] font-bold text-[#5B3FD9] uppercase tracking-wider block">Net Profit</span>
             <span className="font-mono font-extrabold text-[#5B3FD9] text-sm">
-              ₹{group.net_profit.toLocaleString()}
+              ₹{group.net_profit.toLocaleString('en-IN')}
             </span>
           </div>
 
@@ -246,8 +246,8 @@ export function WorkOrderFinanceCard({ group, onSaved }: WorkOrderFinanceCardPro
                 <CreditCard size={14} className="text-emerald-600" /> Section 1: Customer Receipts (Money IN)
               </h4>
               <div className="flex items-center gap-4 text-xs font-mono font-bold">
-                <span className="text-gray-500">Total Received: <strong className="text-emerald-600">₹{group.amount_received.toLocaleString()}</strong></span>
-                <span className="text-gray-500">Balance Due: <strong className="text-amber-600">₹{group.balance_amount.toLocaleString()}</strong></span>
+                <span className="text-gray-500">Total Received: <strong className="text-emerald-600">₹{group.amount_received.toLocaleString('en-IN')}</strong></span>
+                <span className="text-gray-500">Balance Due: <strong className="text-amber-600">₹{group.balance_amount.toLocaleString('en-IN')}</strong></span>
               </div>
             </div>
 
@@ -279,7 +279,7 @@ export function WorkOrderFinanceCard({ group, onSaved }: WorkOrderFinanceCardPro
                         </td>
                         <td className="px-3.5 py-2.5 text-gray-700 font-medium">{formatDate(p.payment_date)}</td>
                         <td className="px-3.5 py-2.5 font-mono font-extrabold text-emerald-600">
-                          ₹{p.amount.toLocaleString()}
+                          ₹{p.amount.toLocaleString('en-IN')}
                         </td>
                         <td className="px-3.5 py-2.5 font-bold uppercase text-gray-800">
                           {PAYMENT_MODE_LABELS[p.payment_mode]}
@@ -330,7 +330,7 @@ export function WorkOrderFinanceCard({ group, onSaved }: WorkOrderFinanceCardPro
                 <Receipt size={14} className="text-rose-600" /> Section 2: Studio Project Payments & Expenses (Money OUT)
               </h4>
               <span className="font-mono text-xs font-bold text-rose-600">
-                Total Outflow: ₹{(group.total_payouts + group.total_expenses).toLocaleString()}
+                Total Outflow: ₹{(group.total_payouts + group.total_expenses).toLocaleString('en-IN')}
               </span>
             </div>
 
@@ -361,7 +361,7 @@ export function WorkOrderFinanceCard({ group, onSaved }: WorkOrderFinanceCardPro
                           <td className="px-3.5 py-2.5 font-bold text-rose-800">Team Payout</td>
                           <td className="px-3.5 py-2.5 font-bold text-gray-900">{po.employee_name}</td>
                           <td className="px-3.5 py-2.5 text-gray-700">{po.service_name}</td>
-                          <td className="px-3.5 py-2.5 font-mono font-extrabold text-rose-600">₹{po.amount.toLocaleString()}</td>
+                          <td className="px-3.5 py-2.5 font-mono font-extrabold text-rose-600">₹{po.amount.toLocaleString('en-IN')}</td>
                           <td className="px-3.5 py-2.5 text-gray-600">{po.payment_date ? formatDate(po.payment_date) : '—'}</td>
                           <td className="px-3.5 py-2.5 uppercase font-bold text-gray-700">{po.payment_mode || 'UPI'}</td>
                         </tr>
@@ -373,7 +373,7 @@ export function WorkOrderFinanceCard({ group, onSaved }: WorkOrderFinanceCardPro
                           <td className="px-3.5 py-2.5 font-bold text-amber-800">{pe.category}</td>
                           <td className="px-3.5 py-2.5 font-bold text-gray-900">{pe.paid_to}</td>
                           <td className="px-3.5 py-2.5 text-gray-700">{pe.description}</td>
-                          <td className="px-3.5 py-2.5 font-mono font-extrabold text-rose-600">₹{pe.amount.toLocaleString()}</td>
+                          <td className="px-3.5 py-2.5 font-mono font-extrabold text-rose-600">₹{pe.amount.toLocaleString('en-IN')}</td>
                           <td className="px-3.5 py-2.5 text-gray-600">{formatDate(pe.expense_date)}</td>
                           <td className="px-3.5 py-2.5 uppercase font-bold text-gray-700">{PAYMENT_MODE_LABELS[pe.payment_mode]}</td>
                         </tr>
@@ -395,32 +395,32 @@ export function WorkOrderFinanceCard({ group, onSaved }: WorkOrderFinanceCardPro
               <div className="space-y-2">
                 <div className="flex justify-between py-1 border-b border-gray-100">
                   <span className="text-gray-500">Total Project Package Value</span>
-                  <span className="font-mono font-bold text-gray-900">₹{group.package_amount.toLocaleString()}</span>
+                  <span className="font-mono font-bold text-gray-900">₹{group.package_amount.toLocaleString('en-IN')}</span>
                 </div>
                 <div className="flex justify-between py-1 border-b border-gray-100">
                   <span className="text-gray-500">Less: Customer Discounts</span>
-                  <span className="font-mono font-bold text-red-600">- ₹{group.discount_amount.toLocaleString()}</span>
+                  <span className="font-mono font-bold text-red-600">- ₹{group.discount_amount.toLocaleString('en-IN')}</span>
                 </div>
                 <div className="flex justify-between py-1 border-b border-gray-100">
                   <span className="text-gray-500">Net Project Revenue</span>
-                  <span className="font-mono font-bold text-emerald-600">₹{group.net_amount.toLocaleString()}</span>
+                  <span className="font-mono font-bold text-emerald-600">₹{group.net_amount.toLocaleString('en-IN')}</span>
                 </div>
               </div>
 
               <div className="space-y-2">
                 <div className="flex justify-between py-1 border-b border-gray-100">
                   <span className="text-gray-500">Less: Team Payouts</span>
-                  <span className="font-mono font-bold text-rose-600">- ₹{group.total_payouts.toLocaleString()}</span>
+                  <span className="font-mono font-bold text-rose-600">- ₹{group.total_payouts.toLocaleString('en-IN')}</span>
                 </div>
                 <div className="flex justify-between py-1 border-b border-gray-100">
                   <span className="text-gray-500">Less: Shoot & Other Expenses</span>
-                  <span className="font-mono font-bold text-rose-600">- ₹{group.total_expenses.toLocaleString()}</span>
+                  <span className="font-mono font-bold text-rose-600">- ₹{group.total_expenses.toLocaleString('en-IN')}</span>
                 </div>
                 <div className="pt-2 flex justify-between items-center bg-purple-50/60 p-3 rounded-xl border border-purple-100">
                   <div>
                     <span className="text-[10px] font-bold text-purple-700 uppercase block">Net Project Profit</span>
                     <span className="font-mono font-extrabold text-base text-[#5B3FD9]">
-                      ₹{group.net_profit.toLocaleString()}
+                      ₹{group.net_profit.toLocaleString('en-IN')}
                     </span>
                   </div>
                   <div className="text-right">

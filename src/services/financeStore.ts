@@ -478,7 +478,7 @@ export function recordCustomerPayment(data: {
   }
 
   savePayments([newPayment, ...currentPayments])
-  logFinancialAudit('Customer Receipt Added', newPayment.id, `Recorded payment of ₹${data.amount.toLocaleString()} via ${data.payment_mode}`, data.work_order_number)
+  logFinancialAudit('Customer Receipt Added', newPayment.id, `Recorded payment of ₹${data.amount.toLocaleString('en-IN')} via ${data.payment_mode}`, data.work_order_number)
 
   // Sync central Work Order totals and ledger with single source of truth
   updateWorkOrderPaymentTotals(data.work_order_id)
@@ -513,7 +513,7 @@ export function updatePaymentRecord(
   logFinancialAudit(
     'Customer Receipt Edited',
     id,
-    `Updated receipt ${updated.receipt_number || id}:${dateChangedMsg} Amount ₹${updated.amount.toLocaleString()}, Mode: ${updated.payment_mode}, Ref: ${updated.transaction_ref || 'N/A'}`,
+    `Updated receipt ${updated.receipt_number || id}:${dateChangedMsg} Amount ₹${updated.amount.toLocaleString('en-IN')}, Mode: ${updated.payment_mode}, Ref: ${updated.transaction_ref || 'N/A'}`,
     target.work_order_number,
     updatedBy
   )
@@ -548,7 +548,7 @@ export function deletePaymentRecord(id: string, deletedBy = 'Studio Accounts'): 
   logFinancialAudit(
     'Customer Receipt Deleted',
     id,
-    `Deleted receipt ${target.receipt_number || id} for ₹${target.amount.toLocaleString()}`,
+    `Deleted receipt ${target.receipt_number || id} for ₹${target.amount.toLocaleString('en-IN')}`,
     target.work_order_number,
     deletedBy
   )

@@ -37,10 +37,11 @@ export function useTeamPermissions() {
     }
   }, [refreshPermissions])
 
-  const activeRoleConfig =
-    roles.find((r) => r.role_id === activeRoleId) ||
-    roles.find((r) => r.role_id === 'owner') ||
-    roles[0]
+  // Owner/Administrator are not part of the role templates, so there may be no
+  // config for them. Never fall back to an arbitrary template (that made the
+  // owner show up as "Client Coordinator").
+  const activeRoleConfig: RolePermissionConfig | undefined =
+    roles.find((r) => r.role_id === activeRoleId)
 
   const setTestRole = (newRoleId: string) => {
     setActiveRoleId(newRoleId)

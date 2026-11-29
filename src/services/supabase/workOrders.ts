@@ -655,7 +655,7 @@ export async function recordWorkOrderPayment(
   const currentBalance = Math.max(0, currentTotal - currentReceived)
 
   if (amount > currentBalance && currentBalance > 0) {
-    return { data: null, error: `Payment amount (₹${amount.toLocaleString()}) cannot exceed remaining balance (₹${currentBalance.toLocaleString()}).` }
+    return { data: null, error: `Payment amount (₹${amount.toLocaleString('en-IN')}) cannot exceed remaining balance (₹${currentBalance.toLocaleString('en-IN')}).` }
   }
 
   // SINGLE SOURCE OF TRUTH: Delegate to recordCustomerPayment in financeStore

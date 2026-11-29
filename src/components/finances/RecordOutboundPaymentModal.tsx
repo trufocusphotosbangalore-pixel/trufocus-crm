@@ -61,7 +61,7 @@ export function RecordOutboundPaymentModal({
       remarks,
     })
 
-    toast.success(`🔴 Recorded Payment of ₹${amount.toLocaleString()} paid to ${payeeName}!`)
+    toast.success(`🔴 Recorded Payment of ₹${amount.toLocaleString('en-IN')} paid to ${payeeName}!`)
     onSaved()
     onClose()
   }

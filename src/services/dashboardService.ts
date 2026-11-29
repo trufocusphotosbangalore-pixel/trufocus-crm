@@ -1,7 +1,7 @@
 import { getLocalWorkOrders } from '@/services/supabase/workOrders'
 import { fetchEnquiriesLocal } from '@/services/supabase/enquiries'
 import { getPayments } from '@/services/financeStore'
-import { getWorkOrderComputedStatus } from '@/utils/workOrderStatusEngine'
+import { getWorkOrderComputedStatus, getTodayISODate, normalizeDateToISO } from '@/utils/workOrderStatusEngine'
 import type { Enquiry } from '@/types/enquiries'
 
 export interface DashboardStats {
@@ -95,17 +95,20 @@ export function getDashboardStats(): DashboardStats {
   const enquiries = fetchEnquiriesLocal().filter(e => !e.deleted_at && e.status !== 'deleted')
   const allPayments = getPayments().filter(p => p.status === 'completed')
 
-  const todayStr = new Date().toISOString().split('T')[0]
+  // Local (IST) calendar dates, not UTC.
+  const todayStr = getTodayISODate()
 
   const now = new Date()
-  const startOfWeek = new Date(now)
-  startOfWeek.setDate(now.getDate() - now.getDay())
+  // Week starts at local midnight on Sunday (previously kept the current time,
+  // so on Sundays anything created earlier today fell outside "this week").
+  const startOfWeek = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay())
   const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1)
   const prevMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1)
-  const prevMonthEnd = new Date(now.getFullYear(), now.getMonth(), 0)
+  // Inclusive of the whole last day of the previous month.
+  const prevMonthEnd = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999)
 
   // Card 1: Enquiries
-  const enquiriesToday = enquiries.filter((e: Enquiry) => e.created_at?.startsWith(todayStr)).length
+  const enquiriesToday = enquiries.filter((e: Enquiry) => e.created_at && normalizeDateToISO(e.created_at) === todayStr).length
   const enquiriesThisWeek = enquiries.filter((e: Enquiry) => new Date(e.created_at) >= startOfWeek).length
   const enquiriesThisMonth = enquiries.filter((e: Enquiry) => new Date(e.created_at) >= startOfMonth).length
 
@@ -161,14 +164,17 @@ export function getDashboardStats(): DashboardStats {
   })
 
   // Card 6: Pending Editing
-  const pendingEditingCount = workOrders.filter(w =>
-    w.status === 'editing' || w.status === 'album_design'
-  ).length
+  // Uses the same computed status as the Work Orders page so the numbers match.
+  const pendingEditingCount = workOrders.filter(w => {
+    const st = getWorkOrderComputedStatus(w) as string
+    return st === 'editing' || st === 'album_design'
+  }).length
 
   // Card 7: Completed Deliveries This Month
   const completedDeliveriesThisMonth = workOrders.filter(w => {
-    if (w.status !== 'completed' && w.status !== 'ready_for_delivery') return false
-    const d = new Date(w.updated_at || w.created_at)
+    const st = getWorkOrderComputedStatus(w) as string
+    if (st !== 'completed' && st !== 'delivered' && w.status !== 'ready_for_delivery') return false
+    const d = new Date(w.production_completed_at || w.updated_at || w.created_at)
     return d >= startOfMonth
   }).length
 

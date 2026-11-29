@@ -228,7 +228,7 @@ export function DirectSalesServicePickerModal({
                 <div className="flex items-center gap-4">
                   <div className="text-right font-sans">
                     <span className="font-mono font-extrabold text-sm text-[#111827] block">
-                      ₹{item.unit_price.toLocaleString()}
+                      ₹{item.unit_price.toLocaleString('en-IN')}
                     </span>
                     <span className="text-[10px] text-purple-700 font-bold">
                       {item.default_gst_percent}% GST ({item.is_gst_included ? 'Inclusive' : 'Exclusive'})

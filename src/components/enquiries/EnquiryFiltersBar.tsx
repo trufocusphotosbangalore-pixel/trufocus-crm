@@ -1,9 +1,8 @@
 import { useRef } from 'react'
 import {
-  Search, Filter, Download, Upload, X, ChevronDown, RotateCcw, SlidersHorizontal,
+  Search, Download, Upload, X, ChevronDown, RotateCcw, SlidersHorizontal,
 } from 'lucide-react'
 import { cn } from '@/utils/cn'
-import { Button } from '@/components/ui/Button'
 import {
   ENQUIRY_STATUS_LABELS,
   ENQUIRY_SOURCE_LABELS,
@@ -72,7 +71,6 @@ interface EnquiryFiltersBarProps {
   filters: EnquiryFilters
   onFiltersChange: (partial: Partial<EnquiryFilters>) => void
   onReset: () => void
-  onNewEnquiry: () => void
   onImport: (file: File) => void
   allEnquiries: Enquiry[]
   totalCount: number
@@ -83,7 +81,6 @@ export function EnquiryFiltersBar({
   filters,
   onFiltersChange,
   onReset,
-  onNewEnquiry,
   onImport,
   allEnquiries,
   totalCount,
@@ -267,17 +264,6 @@ export function EnquiryFiltersBar({
           <Download size={14} />
           <span className="hidden sm:inline">Export</span>
         </button>
-
-        {/* New Enquiry */}
-        <Button
-          onClick={onNewEnquiry}
-          leftIcon={<Filter size={14} />}
-          size="md"
-          id="new-enquiry-btn"
-          className="shrink-0"
-        >
-          + New Enquiry
-        </Button>
       </div>
 
       {/* Custom Date Range */}

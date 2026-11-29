@@ -153,7 +153,7 @@ export function DirectSalesCatalogModal({ isOpen, onClose }: DirectSalesCatalogM
                       </td>
                       <td className="px-4 py-3 font-bold text-gray-700">{item.unit || 'Per Service'}</td>
                       <td className="px-4 py-3 text-right font-mono font-extrabold text-[#111827]">
-                        ₹{item.unit_price.toLocaleString()}
+                        ₹{item.unit_price.toLocaleString('en-IN')}
                       </td>
                       <td className="px-4 py-3 text-center font-mono font-bold text-gray-600">{item.default_gst_percent}%</td>
                       <td className="px-4 py-3 text-center font-bold text-purple-700">

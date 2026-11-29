@@ -98,7 +98,7 @@ export default function DirectSalesPage() {
   }
 
   const handleRecordPaymentPrompt = (inv: DirectSalesInvoice) => {
-    const rawAmt = window.prompt(`Record Payment for ${inv.invoice_number} (${inv.customer_name})\nBalance Due: ₹${inv.balance_due.toLocaleString()}`, String(inv.balance_due))
+    const rawAmt = window.prompt(`Record Payment for ${inv.invoice_number} (${inv.customer_name})\nBalance Due: ₹${inv.balance_due.toLocaleString('en-IN')}`, String(inv.balance_due))
     if (!rawAmt) return
     const amt = parseFloat(rawAmt)
     if (isNaN(amt) || amt <= 0) {
@@ -107,7 +107,7 @@ export default function DirectSalesPage() {
     }
     const success = recordDirectSalesPayment(inv.id, amt, 'upi')
     if (success) {
-      toast.success(`Recorded ₹${amt.toLocaleString()} payment for ${inv.invoice_number}!`)
+      toast.success(`Recorded ₹${amt.toLocaleString('en-IN')} payment for ${inv.invoice_number}!`)
       refreshInvoices()
     }
   }
@@ -160,7 +160,7 @@ export default function DirectSalesPage() {
           </div>
           <div>
             <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">POS Revenue</span>
-            <span className="text-lg font-extrabold text-[#111827] font-mono">₹{stats.totalRevenue.toLocaleString()}</span>
+            <span className="text-lg font-extrabold text-[#111827] font-mono">₹{stats.totalRevenue.toLocaleString('en-IN')}</span>
           </div>
         </div>
 
@@ -170,7 +170,7 @@ export default function DirectSalesPage() {
           </div>
           <div>
             <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">Studio Expose Revenue</span>
-            <span className="text-lg font-extrabold text-[#5B3FD9] font-mono">₹{stats.exposeRevenue.toLocaleString()}</span>
+            <span className="text-lg font-extrabold text-[#5B3FD9] font-mono">₹{stats.exposeRevenue.toLocaleString('en-IN')}</span>
           </div>
         </div>
 
@@ -180,7 +180,7 @@ export default function DirectSalesPage() {
           </div>
           <div>
             <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">Podcast Revenue</span>
-            <span className="text-lg font-extrabold text-blue-600 font-mono">₹{stats.podcastRevenue.toLocaleString()}</span>
+            <span className="text-lg font-extrabold text-blue-600 font-mono">₹{stats.podcastRevenue.toLocaleString('en-IN')}</span>
           </div>
         </div>
 
@@ -190,7 +190,7 @@ export default function DirectSalesPage() {
           </div>
           <div>
             <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">GST Tax Collected</span>
-            <span className="text-lg font-extrabold text-emerald-600 font-mono">₹{stats.totalGst.toLocaleString()}</span>
+            <span className="text-lg font-extrabold text-emerald-600 font-mono">₹{stats.totalGst.toLocaleString('en-IN')}</span>
           </div>
         </div>
 
@@ -200,7 +200,7 @@ export default function DirectSalesPage() {
           </div>
           <div>
             <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">Outstanding Due</span>
-            <span className="text-lg font-extrabold text-red-600 font-mono">₹{stats.totalOutstanding.toLocaleString()}</span>
+            <span className="text-lg font-extrabold text-red-600 font-mono">₹{stats.totalOutstanding.toLocaleString('en-IN')}</span>
           </div>
         </div>
       </div>
@@ -328,15 +328,15 @@ export default function DirectSalesPage() {
                     </td>
 
                     <td className="px-4 py-3.5 text-right font-mono font-extrabold text-[#111827]">
-                      ₹{inv.total_amount.toLocaleString()}
+                      ₹{inv.total_amount.toLocaleString('en-IN')}
                     </td>
 
                     <td className="px-4 py-3.5 text-right font-mono font-bold text-emerald-700">
-                      ₹{inv.amount_paid.toLocaleString()}
+                      ₹{inv.amount_paid.toLocaleString('en-IN')}
                     </td>
 
                     <td className="px-4 py-3.5 text-right font-mono font-bold text-red-600">
-                      ₹{inv.balance_due.toLocaleString()}
+                      ₹{inv.balance_due.toLocaleString('en-IN')}
                     </td>
 
                     <td className="px-4 py-3.5 text-center">

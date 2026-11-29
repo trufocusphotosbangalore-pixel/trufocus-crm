@@ -187,9 +187,6 @@ export function Header({ sidebarCollapsed, onOpenMobileMenu }: HeaderProps) {
           )}
         </div>
 
-        {/* Active Role Switcher Badge */}
-        <ActiveRoleSwitcher />
-
         {/* Profile Dropdown */}
         <div ref={profileRef} className="relative">
           <button

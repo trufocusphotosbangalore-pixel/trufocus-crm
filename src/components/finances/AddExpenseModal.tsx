@@ -63,7 +63,7 @@ export function AddExpenseModal({
         payment_mode: paymentMode,
         remarks,
       })
-      toast.success(`Recorded ${projectCategory} expense of ₹${amount.toLocaleString()} for ${workOrderNumber}!`)
+      toast.success(`Recorded ${projectCategory} expense of ₹${amount.toLocaleString('en-IN')} for ${workOrderNumber}!`)
     } else {
       addCompanyExpense({
         category: companyCategory,
@@ -73,7 +73,7 @@ export function AddExpenseModal({
         gst_amount: gstAmount,
         remarks,
       })
-      toast.success(`Recorded ${companyCategory} company expense of ₹${amount.toLocaleString()}!`)
+      toast.success(`Recorded ${companyCategory} company expense of ₹${amount.toLocaleString('en-IN')}!`)
     }
 
     onSaved()

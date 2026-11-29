@@ -168,7 +168,7 @@ export function ServiceCatalogTab() {
                     </td>
 
                     <td className="px-4 py-3.5 text-right font-mono font-extrabold text-[#111827]">
-                      ₹{item.unit_price.toLocaleString()}
+                      ₹{item.unit_price.toLocaleString('en-IN')}
                     </td>
 
                     <td className="px-4 py-3.5 text-center font-mono font-bold text-gray-600">

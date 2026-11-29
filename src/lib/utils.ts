@@ -25,9 +25,9 @@ export function formatDateTime(date: string | Date): string {
   })
 }
 
-/** Format a number as currency */
-export function formatCurrency(amount: number, currency = 'USD'): string {
-  return new Intl.NumberFormat('en-US', {
+/** Format a number as currency (Indian grouping by default: ₹1,45,000) */
+export function formatCurrency(amount: number, currency = 'INR'): string {
+  return new Intl.NumberFormat('en-IN', {
     style: 'currency',
     currency,
     minimumFractionDigits: 0,
