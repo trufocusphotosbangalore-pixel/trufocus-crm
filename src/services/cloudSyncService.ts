@@ -202,6 +202,37 @@ export function initRealtimeCloudListener(onSyncCallback: () => void): () => voi
             }
           }
 
+          if (colName === 'enquiries') {
+            // Pull in web enquiries submitted from the public form while the CRM
+            // is open. Only adds ones this device doesn't have; never overwrites
+            // or restores anything else (full merging happens on startup sync).
+            try {
+              const rawDocs: any[] = []
+              snapshot.forEach((d) => {
+                if (!d.id.startsWith('enq-pub-')) return
+                const dData = d.data()
+                rawDocs.push(dData.data !== undefined ? dData.data : dData)
+              })
+              const webEnquiries = extractEntitiesFromCloudRows(rawDocs)
+              if (webEnquiries.length > 0) {
+                const localStr = localStorage.getItem('trufocus_crm_enquiries_v1')
+                let localEnqs: any[] = []
+                if (localStr) {
+                  try { localEnqs = JSON.parse(localStr) } catch (e) {}
+                }
+                if (!Array.isArray(localEnqs)) localEnqs = []
+                const knownIds = new Set(localEnqs.map((e: any) => e?.id).filter(Boolean))
+                const fresh = webEnquiries.filter((e: any) => e?.id && !knownIds.has(e.id))
+                if (fresh.length > 0) {
+                  localStorage.setItem('trufocus_crm_enquiries_v1', JSON.stringify([...fresh, ...localEnqs]))
+                  window.dispatchEvent(new CustomEvent('enquiriesUpdated'))
+                }
+              }
+            } catch (err) {
+              console.warn('[CloudSync] Realtime local hydration error on enquiries:', err)
+            }
+          }
+
           if (colName === 'equipment') {
             try {
               const rawDocs: any[] = []

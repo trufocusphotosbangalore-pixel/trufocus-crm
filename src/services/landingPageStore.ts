@@ -2,6 +2,14 @@ import type { LandingPageSettings, PublicEnquiryFormPayload } from '@/types/land
 import type { Enquiry } from '@/types/enquiries'
 import { fetchEnquiriesLocal } from './supabase/enquiries'
 import { broadcastPaymentSync } from '@/hooks/useRealtimeSync'
+import { doc, setDoc } from 'firebase/firestore'
+import { db } from './firebase/client'
+
+/** Firestore collection that the CRM loads enquiries from. */
+const ENQUIRIES_COLLECTION = 'enquiries'
+/** Prefix for documents created by the public form (security rules allow create-only for these). */
+export const PUBLIC_ENQUIRY_ID_PREFIX = 'enq-pub-'
+const PUBLIC_ENQUIRY_SAVE_TIMEOUT_MS = 10000
 
 const LANDING_SETTINGS_KEY = 'trufocus_crm_landing_settings_v1'
 
@@ -73,8 +81,10 @@ export interface SubmitResult {
   enquiry?: Enquiry
 }
 
-export function submitPublicEnquiry(payload: PublicEnquiryFormPayload): SubmitResult {
+export async function submitPublicEnquiry(payload: PublicEnquiryFormPayload): Promise<SubmitResult> {
   try {
+    // Only enquiries already on this device are visible here (visitors cannot
+    // read the studio's data), so this just stops the same visitor re-submitting.
     const existing = fetchEnquiriesLocal()
     const cleanMobile = payload.mobile.replace(/\D/g, '')
 
@@ -90,26 +100,20 @@ export function submitPublicEnquiry(payload: PublicEnquiryFormPayload): SubmitRe
       }
     }
 
-    // 2. Auto-Generate Sequential Enquiry Number (ENQ-2026-XXXX)
+    // 2. Unique web enquiry number (ENQ-2026-W123456). A sequential number
+    // cannot be computed here: the visitor's browser does not have the
+    // studio's enquiry list, so every visitor would get ENQ-2026-0001.
     const year = new Date().getFullYear()
-    let maxNum = 0
-    existing.forEach(e => {
-      const match = e.enquiry_number.match(/ENQ-\d+-(\d+)/)
-      if (match) {
-        const num = parseInt(match[1], 10)
-        if (!isNaN(num) && num > maxNum) maxNum = num
-      }
-    })
-    const nextNum = maxNum + 1
-    const seqStr = nextNum.toString().padStart(4, '0')
-    const enquiryNumber = `ENQ-${year}-${seqStr}`
+    const uniqueSuffix = `${Date.now().toString().slice(-6)}`
+    const enquiryNumber = `ENQ-${year}-W${uniqueSuffix}`
     const now = new Date().toISOString()
 
     const formattedCity = payload.city || payload.location || ''
     const budgetVal = payload.budget ? Number(payload.budget) : null
 
+    const randomPart = Math.random().toString(36).slice(2, 8)
     const newEnquiry: Enquiry = {
-      id: `enq-pub-${Date.now()}`,
+      id: `${PUBLIC_ENQUIRY_ID_PREFIX}${Date.now()}-${randomPart}`,
       enquiry_number: enquiryNumber,
       customer_name: payload.customer_name.trim(),
       mobile: payload.mobile.trim(),
@@ -133,6 +137,22 @@ export function submitPublicEnquiry(payload: PublicEnquiryFormPayload): SubmitRe
       updated_at: now,
     }
 
+    // 3. Save to the studio database. Previously the enquiry was stored only in
+    // the visitor's own browser, so it never reached the CRM. Each web enquiry
+    // is its own document, the same shape the CRM sync already merges.
+    const saved = await Promise.race([
+      setDoc(doc(db, ENQUIRIES_COLLECTION, newEnquiry.id), {
+        id: newEnquiry.id,
+        data: newEnquiry,
+        updated_at: now,
+      }).then(() => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), PUBLIC_ENQUIRY_SAVE_TIMEOUT_MS)),
+    ])
+    if (!saved) {
+      throw new Error('Timed out saving public enquiry to the database')
+    }
+
+    // Keep a copy on this device only so the duplicate check above works.
     const updatedList = [newEnquiry, ...existing]
     localStorage.setItem('trufocus_crm_enquiries_v1', JSON.stringify(updatedList))
 
@@ -148,7 +168,7 @@ export function submitPublicEnquiry(payload: PublicEnquiryFormPayload): SubmitRe
     console.error('Error submitting public enquiry', err)
     return {
       success: false,
-      error: 'Unable to submit enquiry due to a system error. Please try again or contact Trufocus Photography directly.',
+      error: 'We could not send your enquiry. Please try again in a moment, or message us on WhatsApp.',
     }
   }
 }

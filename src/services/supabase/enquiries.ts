@@ -2,6 +2,8 @@ import { supabase } from './client'
 import { canUserPerformDelete } from '@/services/permissionService'
 import { logAIPermissionAudit } from '@/services/aiPermissionService'
 import { pushEntityToCloud } from '@/services/cloudSyncService'
+import { deleteDoc, doc } from 'firebase/firestore'
+import { db } from '@/services/firebase/client'
 import type { Enquiry, EnquiryFormData, EnquiryFilters } from '@/types/enquiries'
 import type { ApiResponse, PaginatedResult, SortConfig } from '@/types/common'
 
@@ -546,6 +548,14 @@ export function hardDeleteEnquiry(
 
   try {
     saveLocalEnquiries(updatedList)
+    // Each enquiry also has its own cloud document (web enquiries, and the
+    // per-item copies pushEntityToCloud writes). Remove it too, or the next
+    // sync would bring the "permanently deleted" enquiry back.
+    if (target.id) {
+      deleteDoc(doc(db, TABLE, target.id)).catch((err) =>
+        console.warn('[Enquiries] Could not delete cloud copy of enquiry:', err)
+      )
+    }
     window.dispatchEvent(new CustomEvent('enquiriesUpdated'))
     logLoginAudit(
       'Enquiry Permanently Deleted',

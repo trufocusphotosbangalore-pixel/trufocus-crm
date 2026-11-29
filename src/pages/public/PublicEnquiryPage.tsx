@@ -123,8 +123,8 @@ export default function PublicEnquiryPage() {
       .join(', ')
 
     setIsSubmitting(true)
-    setTimeout(() => {
-      const res = submitPublicEnquiry({
+    void (async () => {
+      const res = await submitPublicEnquiry({
         customer_name: customerName,
         mobile,
         whatsapp_mobile: sameAsMobile ? mobile : whatsappMobile,
@@ -147,7 +147,7 @@ export default function PublicEnquiryPage() {
       } else {
         toast.error(res.error || 'Unable to submit enquiry. Please try again.')
       }
-    }, 600)
+    })()
   }
 
   const companyLogo = bizProfile.logo_url || settings.logo_url
