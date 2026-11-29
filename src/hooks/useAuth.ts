@@ -4,6 +4,7 @@ import * as sessionService from '@/services/sessionService'
 import type { AuthContextValue, Profile } from '@/types/auth'
 import { setActiveRoleId } from '@/services/permissionService'
 import { clearCrewSession } from '@/services/crewSessionService'
+import { isRevokedBackdoorProfileId } from '@/utils/revokedProfiles'
 
 // ─── Session Storage Persistence Helpers ──────────────────────────────────────
 
@@ -38,17 +39,10 @@ export function clearSavedSessionProfile() {
   } catch {}
 }
 
-// Profile ids that only the removed hard-coded login backdoor ever created.
-// Sessions saved under these ids were never verified, so they are dropped.
-const REVOKED_BACKDOOR_PROFILE_IDS = new Set([
-  'usr_master_admin',
-  'usr_photographer',
-  'usr_sales',
-  'usr_editor',
-])
-
+// Sessions saved under ids created by the removed login backdoor were never
+// verified, so they are dropped (see utils/revokedProfiles).
 function isRevokedBackdoorProfile(profile: Profile | null | undefined): boolean {
-  return Boolean(profile?.id && REVOKED_BACKDOOR_PROFILE_IDS.has(profile.id))
+  return isRevokedBackdoorProfileId(profile?.id)
 }
 
 // ─── Context ─────────────────────────────────────────────────────────────────
@@ -235,6 +229,9 @@ export function useAuthProvider(): AuthContextValue {
       const result = await authService.signIn(email, password, customProfile)
       if (result.error) throw new Error(result.error)
       if (!result.data) throw new Error('No user profile returned.')
+      if (isRevokedBackdoorProfile(result.data)) {
+        throw new Error('This account is not linked to a team record. Please contact the studio owner.')
+      }
 
       // Create persistent session with refresh & access tokens
       const session = await sessionService.createSession(result.data)

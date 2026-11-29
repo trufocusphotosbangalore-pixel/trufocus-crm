@@ -17,6 +17,7 @@ import { auth, db } from './client'
 import type { ApiResponse } from '@/types/common'
 import type { Profile } from '@/types/auth'
 import { getDefaultModuleAccessForWorkspaceRole, getCachedUserAccounts, fetchAllEmployeesFromCloud } from '@/services/employeeService'
+import { isRevokedBackdoorProfileId } from '@/utils/revokedProfiles'
 
 function mapAccountRoleToUserRole(roleId?: string, systemRole?: string): Profile['role'] {
   const normalized = (roleId || systemRole || '').toLowerCase()
@@ -249,17 +250,24 @@ export async function getSession() {
 }
 
 export async function getProfile(userId: string, email?: string): Promise<Profile | null> {
+  // Profile documents written by the removed login backdoor are ignored, so a
+  // real login resolves to the matching team account instead.
+  const isUsable = (id: string, data: Profile | undefined) =>
+    Boolean(data) && !isRevokedBackdoorProfileId(id) && !isRevokedBackdoorProfileId(data?.id)
   try {
-    const profSnap = await getDoc(doc(db, 'profiles', userId))
-    if (profSnap.exists()) {
-      return profSnap.data() as Profile
+    if (!isRevokedBackdoorProfileId(userId)) {
+      const profSnap = await getDoc(doc(db, 'profiles', userId))
+      if (profSnap.exists() && isUsable(profSnap.id, profSnap.data() as Profile)) {
+        return profSnap.data() as Profile
+      }
     }
 
     if (email) {
       const q = query(collection(db, 'profiles'), where('email', '==', email.toLowerCase()))
       const snap = await getDocs(q)
-      if (!snap.empty) {
-        return snap.docs[0].data() as Profile
+      const usable = snap.docs.find((d) => isUsable(d.id, d.data() as Profile))
+      if (usable) {
+        return usable.data() as Profile
       }
     }
   } catch (e) {
