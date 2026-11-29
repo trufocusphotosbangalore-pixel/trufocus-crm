@@ -161,9 +161,31 @@ function loadServiceAccount() {
       console.warn('[firestore] FIREBASE_SERVICE_ACCOUNT_JSON is not valid JSON; ignoring it.');
     }
   }
+  clientEmail = cleanPastedValue(clientEmail, 'client_email');
+  privateKey = cleanPastedValue(privateKey, 'private_key');
   if (!clientEmail || !privateKey) return null;
   // Env var UIs often store the key's newlines as the two characters "\n".
-  return { clientEmail, privateKey: privateKey.replace(/\\n/g, '\n') };
+  privateKey = privateKey.replace(/\\n/g, '\n');
+  if (!privateKey.includes('-----BEGIN PRIVATE KEY-----') || !privateKey.includes('-----END PRIVATE KEY-----')) {
+    // Shape only, never the content.
+    console.warn('[firestore] FIREBASE_SA_PRIVATE_KEY does not look like a PEM private key', {
+      length: privateKey.length,
+      hasBegin: privateKey.includes('BEGIN PRIVATE KEY'),
+      hasEnd: privateKey.includes('END PRIVATE KEY'),
+    });
+  }
+  return { clientEmail, privateKey };
+}
+
+/** Undo common copy/paste mistakes from the downloaded JSON key file. */
+function cleanPastedValue(value, jsonField) {
+  let v = String(value || '').trim();
+  // A leftover `"private_key": ` / `"client_email": ` label.
+  v = v.replace(new RegExp(`^"?${jsonField}"?\\s*:\\s*`), '');
+  // Trailing comma from the JSON line, then surrounding quotes.
+  v = v.replace(/,\s*$/, '').trim();
+  if (v.length >= 2 && v.startsWith('"') && v.endsWith('"')) v = v.slice(1, -1);
+  return v.trim();
 }
 
 function base64Url(input) {
@@ -240,15 +262,31 @@ async function httpsJsonRequest(urlStr, method = 'GET', bodyObj = null, extraHea
   // Google APIs called through this helper (e.g. Identity Toolkit sign-up)
   // must keep using their own API-key based calls.
   if (target.hostname === 'firestore.googleapis.com' && !extraHeaders.Authorization) {
-    const token = await getServiceAccountAccessToken();
-    if (token) authHeaders.Authorization = `Bearer ${token}`;
+    try {
+      const token = await getServiceAccountAccessToken();
+      if (token) authHeaders.Authorization = `Bearer ${token}`;
+    } catch (err) {
+      // e.g. a malformed private key. Never log the key itself; fall back to
+      // the unauthenticated request so a bad key cannot break the functions.
+      console.warn('[firestore] Service account key could not be used:', err && (err.code || err.message));
+    }
   }
+  const res = await sendJsonRequest(target, method, bodyObj, { ...authHeaders, ...extraHeaders });
+  if (authHeaders.Authorization && (res.statusCode === 401 || res.statusCode === 403)) {
+    // Token was issued but the database refused it (e.g. missing IAM role).
+    console.warn('[firestore] Firestore refused the service account token:', res.statusCode, res.json?.error?.status || '');
+    cachedAccessToken = null;
+    return sendJsonRequest(target, method, bodyObj, extraHeaders);
+  }
+  return res;
+}
+
+function sendJsonRequest(target, method, bodyObj, extraHeaders) {
   return new Promise((resolve, reject) => {
     const parsed = target;
     const payloadStr = bodyObj ? JSON.stringify(bodyObj) : null;
     const headers = {
       Accept: 'application/json',
-      ...authHeaders,
       ...extraHeaders,
     };
     if (payloadStr) {
