@@ -143,6 +143,10 @@ export function isDummyWebhookLog(l: any): boolean {
 function purgeLegacyDummyDataOnce(): void {
   if (typeof window === 'undefined') return
   try {
+    // Run once per browser. Without this check the purge ran on every Instagram
+    // read (the sidebar badge refreshes constantly) and re-saved the integration
+    // config to the cloud each time, burning the daily Firestore write quota.
+    if (localStorage.getItem(IG_DUMMY_PURGED_KEY) === 'true') return
     localStorage.removeItem('trufocus_ig_seeded_v1')
 
     // Clean conversations
@@ -203,11 +207,12 @@ function purgeLegacyDummyDataOnce(): void {
     const rawCfg = localStorage.getItem(IG_CONFIG_KEY)
     if (rawCfg) {
       const parsed = JSON.parse(rawCfg)
+      // Only reset the old hard-coded placeholder config. (A "not connected"
+      // check here matched the default config too, so it reset forever.)
       if (
         parsed &&
         (parsed.instagram_business_account_id === '17841465829104921' ||
-          parsed.meta_app_id_masked === '1184••••9204' ||
-          !parsed.meta_account_authenticated)
+          parsed.meta_app_id_masked === '1184••••9204')
       ) {
         const resetCfg = createDefaultIntegrationConfig()
         localStorage.setItem(IG_CONFIG_KEY, JSON.stringify(resetCfg))
@@ -1107,7 +1112,10 @@ export async function fetchServerInstagramStatus(): Promise<InstagramIntegration
           ...current,
           ...data.integration,
         }
-        saveInstagramIntegrationConfig(merged, true)
+        // Only write when the status actually changed (this runs on every view).
+        if (JSON.stringify(merged) !== JSON.stringify(current)) {
+          saveInstagramIntegrationConfig(merged, true)
+        }
         return merged
       }
     }

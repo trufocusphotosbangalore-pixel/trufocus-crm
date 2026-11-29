@@ -178,9 +178,17 @@ export function loadAllRoleConfigs(): RolePermissionConfig[] {
       } else {
         // Enforce is_default flag & production_stage
         if (!roles[idx].is_custom) {
-          roles[idx].is_default = true
-          roles[idx].production_stage = defRole.production_stage
-          if (!roles[idx].modules?.['enquiries']?.create || roles[idx].modules?.['inbox'] === undefined) {
+          if (roles[idx].is_default !== true || roles[idx].production_stage !== defRole.production_stage) {
+            roles[idx].is_default = true
+            roles[idx].production_stage = defRole.production_stage
+            updated = true
+          }
+          // One-time upgrade of roles saved before the enquiries/inbox modules
+          // existed. This used to also fire whenever a role simply could not
+          // create enquiries (normal for e.g. Photographer), which re-saved the
+          // roles to the cloud on EVERY permission check (thousands of writes,
+          // exhausting the daily Firestore quota) and undid owner edits.
+          if (roles[idx].modules?.['enquiries'] === undefined || roles[idx].modules?.['inbox'] === undefined) {
             roles[idx].modules = defRole.modules
             roles[idx].work_order_actions = defRole.work_order_actions
             updated = true

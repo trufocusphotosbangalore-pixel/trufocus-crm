@@ -547,7 +547,10 @@ export function recalculateWorkOrderFinancials(wo: WorkOrder): WorkOrder {
       payment_status: paymentStatus,
       ledger: ledgerList,
     },
-    updated_at: new Date().toISOString(),
+    // updated_at is deliberately NOT changed here. This runs on every read of
+    // the work order list; stamping "now" made every read look like a new edit,
+    // so each load re-saved all work orders to the cloud (exhausting the daily
+    // write quota) and broke newest-edit-wins merging between devices.
   }
 }
 
@@ -561,6 +564,7 @@ function updateWorkOrderLocal(id: string, updates: Partial<WorkOrder>): ApiRespo
         ...updates,
         payment: updates.payment ? { ...item.payment, ...updates.payment } : item.payment,
         contract: updates.contract ? { ...item.contract, ...updates.contract } : item.contract,
+        updated_at: new Date().toISOString(),
       }
       updatedWO = recalculateWorkOrderFinancials(merged)
       return updatedWO
