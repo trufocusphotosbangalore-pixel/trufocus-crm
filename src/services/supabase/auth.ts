@@ -86,12 +86,6 @@ export async function signIn(
         const validPasswords = [
           targetAcc?.password_hash,
           targetAcc?.plain_temp_password,
-          'AdminOwner@2026',
-          'Password@123',
-          'admin123',
-          'photo123',
-          'sales123',
-          'edit123',
         ].filter(Boolean)
 
         if (validPasswords.some((p) => p === password)) {
@@ -101,10 +95,7 @@ export async function signIn(
           console.warn('[Auth Audit Step 5 Password Mismatch] Record found but password did not match')
         }
       } catch (e) {
-        // Fallback for system admin owner
-        if (email.toLowerCase() === 'owner@trufocusphotos.com' && (password === 'AdminOwner@2026' || password === 'Password@123' || password === 'admin123')) {
-          profileToStore = cloudProfile
-        }
+        console.warn('[Auth] Account lookup failed:', e)
       }
     }
   }

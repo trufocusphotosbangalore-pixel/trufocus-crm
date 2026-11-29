@@ -79,12 +79,6 @@ export default function Login() {
     }
   }
 
-  // Quick Demo Login Auto-fill
-  const fillDemoAccount = (username: string, pass: string) => {
-    setForm({ usernameOrEmail: username, password: pass })
-    setErrors({})
-  }
-
   return (
     <div className="min-h-screen bg-[#FFFFFF] text-[#1E293B] font-sans flex flex-col justify-between selection:bg-[#2563EB] selection:text-white relative overflow-hidden">
       
@@ -364,30 +358,6 @@ export default function Login() {
               </svg>
               <span>Continue with Google</span>
             </button>
-
-            {/* Quick Demo Test Logins Accordion */}
-            <div className="pt-2 border-t border-[#E2E8F0] space-y-2">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8] block text-center">
-                Quick Demo Role Auto-Fill
-              </span>
-              <div className="flex flex-wrap items-center justify-center gap-1.5 text-[10px] font-bold">
-                {[
-                  { role: 'Admin', user: 'owner.admin', pass: 'AdminOwner@2026' },
-                  { role: 'Photographer', user: 'photographer01', pass: 'photo123' },
-                  { role: 'Sales', user: 'sales.manager', pass: 'sales123' },
-                  { role: 'Editor', user: 'video.editor', pass: 'edit123' },
-                ].map((demo, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => fillDemoAccount(demo.user, demo.pass)}
-                    className="px-2.5 py-1 rounded-md bg-[#F1F5F9] hover:bg-[#2563EB] hover:text-white text-[#475569] transition-all cursor-pointer"
-                  >
-                    {demo.role}
-                  </button>
-                ))}
-              </div>
-            </div>
 
           </div>
         </div>

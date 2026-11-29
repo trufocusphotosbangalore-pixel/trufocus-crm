@@ -38,6 +38,19 @@ export function clearSavedSessionProfile() {
   } catch {}
 }
 
+// Profile ids that only the removed hard-coded login backdoor ever created.
+// Sessions saved under these ids were never verified, so they are dropped.
+const REVOKED_BACKDOOR_PROFILE_IDS = new Set([
+  'usr_master_admin',
+  'usr_photographer',
+  'usr_sales',
+  'usr_editor',
+])
+
+function isRevokedBackdoorProfile(profile: Profile | null | undefined): boolean {
+  return Boolean(profile?.id && REVOKED_BACKDOOR_PROFILE_IDS.has(profile.id))
+}
+
 // ─── Context ─────────────────────────────────────────────────────────────────
 
 export const AuthContext = createContext<AuthContextValue | null>(null)
@@ -48,9 +61,17 @@ export function useAuthProvider(): AuthContextValue {
   // Check if user intentionally logged out or has a valid stored session vault
   const isLoggedOut = sessionService.isIntentionallyLoggedOut()
   const initialVault = isLoggedOut ? null : sessionService.getStoredVault()
-  const initialProfile = isLoggedOut
+  let initialProfile = isLoggedOut
     ? null
     : initialVault?.cachedProfile || getSavedSessionProfile()
+
+  // Force anyone still holding a session from the removed backdoor to sign in again.
+  if (isRevokedBackdoorProfile(initialProfile) || isRevokedBackdoorProfile(getSavedSessionProfile())) {
+    console.warn('[AUTH] Discarding unverified legacy session; please sign in again.')
+    clearSavedSessionProfile()
+    sessionService.clearStoredVault()
+    initialProfile = null
+  }
 
   const [user, setUser] = useState<Profile | null>(() => initialProfile)
   const [accessToken, setAccessToken] = useState<string | null>(() =>

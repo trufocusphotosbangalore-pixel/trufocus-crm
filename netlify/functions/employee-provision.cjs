@@ -21,6 +21,17 @@ const CORS_HEADERS = {
   'Content-Type': 'application/json',
 };
 
+const COMPROMISED_PASSWORDS = new Set([
+  'AdminOwner@2026',
+  'Password@123',
+  'admin123',
+  'photo123',
+  'sales123',
+  'edit123',
+  'murali123',
+  'yesu123',
+]);
+
 function hashPasswordNode(password) {
   const trimmed = String(password || '').trim();
   if (!trimmed) return '';
@@ -171,10 +182,14 @@ exports.handler = async (event) => {
         };
       }
       const computedHash = hashPasswordNode(loginPassword);
+      // These passwords were hard-coded in the public website code, so they
+      // are treated as compromised and never accepted, even if still stored.
+      const isCompromisedPassword = COMPROMISED_PASSWORDS.has(loginPassword);
       const isMatch =
-        matched.password_hash === computedHash ||
-        matched.password_hash === loginPassword ||
-        matched.plain_temp_password === loginPassword;
+        !isCompromisedPassword &&
+        (matched.password_hash === computedHash ||
+          matched.password_hash === loginPassword ||
+          matched.plain_temp_password === loginPassword);
 
       if (!isMatch) {
         return {
